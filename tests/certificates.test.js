@@ -4,6 +4,19 @@ import request from "supertest";
 import { setupTestDb, closeTestDb, app } from "./helpers/db.js";
 import { createUser, createCourse, createEnrollment, signTokenFor } from "./helpers/factories.js";
 import Certificate from "../models/Certificate.js";
+import CourseFeedback from "../models/CourseFeedback.js";
+
+// Certificates need the learner's feedback first (tests/transfers.test.js covers that
+// rule); these tests cover the certificate itself, so completed learners give feedback.
+async function enrol(user, course, values) {
+  const enrollment = await createEnrollment(user, course, values);
+  if (values?.isCompleted) {
+    await CourseFeedback.create({
+      userId: user.id, courseId: course.id, rating: 5, mostUseful: "x", improve: "x", recommend: "x", readyForMore: "yes",
+    });
+  }
+  return enrollment;
+}
 
 before(async () => {
   await setupTestDb();
@@ -17,7 +30,7 @@ describe("Certificates: issuing", () => {
   it("rejects issuing a certificate for a course that isn't completed", async () => {
     const user = await createUser({ name: "Ada Lovelace" });
     const course = await createCourse({ title: "Intro to Programming", pricingType: "paid", price: 10000 });
-    await createEnrollment(user, course, { isCompleted: false });
+    await enrol(user, course, { isCompleted: false });
 
     const res = await request(app)
       .post("/api/certificates/issue")
@@ -43,7 +56,7 @@ describe("Certificates: issuing", () => {
     const user = await createUser({ name: "Grace Hopper" });
     const instructor = await createUser({ name: "Alan Turing", role: "admin" });
     const course = await createCourse({ title: "Compilers 101", createdBy: instructor.id, pricingType: "paid", price: 10000 });
-    await createEnrollment(user, course, {
+    await enrol(user, course, {
       isCompleted: true,
       completedAt: new Date("2026-01-15T00:00:00.000Z"),
     });
@@ -63,7 +76,7 @@ describe("Certificates: issuing", () => {
   it("is idempotent — calling issue again returns the same certificate, not a new one", async () => {
     const user = await createUser({ name: "Margaret Hamilton" });
     const course = await createCourse({ title: "Software Engineering", pricingType: "paid", price: 10000 });
-    await createEnrollment(user, course, { isCompleted: true, completedAt: new Date() });
+    await enrol(user, course, { isCompleted: true, completedAt: new Date() });
 
     const first = await request(app)
       .post("/api/certificates/issue")
@@ -93,7 +106,7 @@ describe("Certificates: fetching your own", () => {
   it("404s when no certificate has been issued yet for that course", async () => {
     const user = await createUser();
     const course = await createCourse({ pricingType: "paid", price: 10000 });
-    await createEnrollment(user, course, { isCompleted: false });
+    await enrol(user, course, { isCompleted: false });
 
     const res = await request(app)
       .get(`/api/certificates/mine/${course.id}`)
@@ -104,7 +117,7 @@ describe("Certificates: fetching your own", () => {
   it("returns the caller's own issued certificate", async () => {
     const user = await createUser({ name: "Katherine Johnson" });
     const course = await createCourse({ title: "Orbital Mechanics", pricingType: "paid", price: 10000 });
-    await createEnrollment(user, course, { isCompleted: true, completedAt: new Date() });
+    await enrol(user, course, { isCompleted: true, completedAt: new Date() });
     await request(app)
       .post("/api/certificates/issue")
       .set("Authorization", `Bearer ${signTokenFor(user)}`)
@@ -122,7 +135,7 @@ describe("Certificates: public verification", () => {
   it("confirms a genuine certificate by its public code, with no authentication required", async () => {
     const user = await createUser({ name: "Radia Perlman" });
     const course = await createCourse({ title: "Networking Fundamentals", pricingType: "paid", price: 10000 });
-    await createEnrollment(user, course, { isCompleted: true, completedAt: new Date() });
+    await enrol(user, course, { isCompleted: true, completedAt: new Date() });
     const issued = await request(app)
       .post("/api/certificates/issue")
       .set("Authorization", `Bearer ${signTokenFor(user)}`)
@@ -138,7 +151,7 @@ describe("Certificates: public verification", () => {
   it("is case-insensitive on the certificate code", async () => {
     const user = await createUser();
     const course = await createCourse({ pricingType: "paid", price: 10000 });
-    await createEnrollment(user, course, { isCompleted: true, completedAt: new Date() });
+    await enrol(user, course, { isCompleted: true, completedAt: new Date() });
     const issued = await request(app)
       .post("/api/certificates/issue")
       .set("Authorization", `Bearer ${signTokenFor(user)}`)

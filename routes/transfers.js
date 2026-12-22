@@ -63,7 +63,7 @@ function readPeople(raw) {
     email: String(p?.email || "").trim().toLowerCase().slice(0, 200),
     phone: String(p?.phone || "").trim().slice(0, 50),
   }));
-  if (people.some((p) => !p.name || !EMAIL_RE.test(p.email))) return null;
+  if (people.some((p) => !p.name || !EMAIL_RE.test(p.email) || !p.phone)) return null;
   if (new Set(people.map((p) => p.email)).size !== people.length) return null;
   return people;
 }
@@ -111,7 +111,7 @@ router.post("/", receiptUpload.single("receipt"), async (req, res, next) => {
     const people = payingFor === "book" ? [] : readPeople(req.body?.people);
     if (people === null) {
       return res.status(400).json({
-        error: "Please give a name and a different, valid email address for each person you are paying for (up to 20).",
+        error: "Please give a full name, a phone number and a different, valid email address for each person you are paying for (up to 20).",
       });
     }
     const count = people.length || 1;
@@ -151,6 +151,9 @@ router.post("/", receiptUpload.single("receipt"), async (req, res, next) => {
       return res.status(400).json({ error: "Please choose what you paid for." });
     }
     if (!(paid > 0)) return res.status(400).json({ error: "Please choose what you paid for." });
+    if (!paidOn || Number.isNaN(Date.parse(paidOn))) {
+      return res.status(400).json({ error: "Please enter the date you made the transfer." });
+    }
     if (!req.file) {
       return res.status(400).json({ error: "Please attach your payment receipt (a photo, screenshot or PDF)." });
     }

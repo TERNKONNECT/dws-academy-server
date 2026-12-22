@@ -69,7 +69,8 @@ describe("Bank transfers", () => {
       .field("payingFor", "programme")
       .field("programmeSlug", "hybrid-3-month")
       .field("option", "full")
-      .field("amount", "350000");
+      .field("amount", "350000")
+      .field("paidOn", "2026-12-21");
     assert.equal(res.status, 400);
     assert.match(res.body.error, /receipt/);
   });
@@ -85,6 +86,7 @@ describe("Bank transfers", () => {
       .field("programmeSlug", "hybrid-3-month")
       .field("option", "full")
       .field("amount", "₦350,000")
+      .field("paidOn", "2026-12-21")
       .attach("receipt", receipt, { filename: "receipt.pdf", contentType: "application/pdf" });
     assert.equal(res.status, 201, JSON.stringify(res.body));
     assert.ok(sent.some((m) => m.to === "ada@example.com" && /receipt/.test(m.subject)));
@@ -125,6 +127,7 @@ describe("Bank transfers", () => {
       .field("courseIds", paidCourse.id)
       .field("courseIds", second.id)
       .field("amount", "50000")
+      .field("paidOn", "2026-12-21")
       .attach("receipt", receipt, { filename: "r.png", contentType: "image/png" });
     assert.equal(res.status, 201, JSON.stringify(res.body));
     const list = await request(app).get("/api/transfers/admin").set("Authorization", `Bearer ${adminToken}`);
@@ -149,6 +152,7 @@ describe("Bank transfers", () => {
       .field("programmeSlug", "hybrid-3-month")
       .field("option", "instalment")
       .field("amount", "175000")
+      .field("paidOn", "2026-12-21")
       .attach("receipt", receipt, { filename: "r.pdf", contentType: "application/pdf" });
     assert.equal(res.status, 201);
     const list = await request(app).get("/api/transfers/admin").set("Authorization", `Bearer ${adminToken}`);
@@ -172,7 +176,8 @@ describe("Bank transfers", () => {
         .field("programmeSlug", "professional-year")
         .field("option", "instalment")
         .field("amount", amount)
-        .attach("receipt", receipt, { filename: "r.pdf", contentType: "application/pdf" });
+        .field("paidOn", "2026-12-21")
+      .attach("receipt", receipt, { filename: "r.pdf", contentType: "application/pdf" });
     const low = await send("100000");
     assert.equal(low.status, 400);
     assert.match(low.body.error, /at least ₦166,667/);
@@ -193,6 +198,7 @@ describe("Bank transfers", () => {
       .field("programmeSlug", "professional-year")
       .field("option", "full")
       .field("amount", "100")
+      .field("paidOn", "2026-12-21")
       .attach("receipt", receipt, { filename: "r.pdf", contentType: "application/pdf" });
     assert.equal(res.status, 201);
     assert.equal((await TransferClaim.findOne({ where: { email: "gbenga@example.com" } })).amount, 500000);
@@ -204,12 +210,14 @@ describe("Bank transfers", () => {
       .post("/api/transfers")
       .field("name", "Hauwa Musa").field("email", "hauwa@example.com").field("phone", "0811")
       .field("payingFor", "book").field("quantity", "2")
+      .field("paidOn", "2026-12-21")
       .attach("receipt", receipt, { filename: "r.pdf", contentType: "application/pdf" });
     assert.equal(noAddress.status, 400);
     const res = await request(app)
       .post("/api/transfers")
       .field("name", "Hauwa Musa").field("email", "hauwa@example.com").field("phone", "0811")
       .field("payingFor", "book").field("quantity", "2").field("deliveryDetails", "12 Allen Avenue, Ikeja")
+      .field("paidOn", "2026-12-21")
       .attach("receipt", receipt, { filename: "r.pdf", contentType: "application/pdf" });
     assert.equal(res.status, 201);
     const claim = await TransferClaim.findOne({ where: { email: "hauwa@example.com" } });
@@ -225,7 +233,7 @@ describe("Bank transfers", () => {
 
   it("lets a sponsor pay for several people, and onboards each of them", async () => {
     const people = [
-      { name: "Ife One", email: "ife1@example.com" },
+      { name: "Ife One", email: "ife1@example.com", phone: "0815" },
       { name: "Ife Two", email: "ife2@example.com", phone: "0812" },
     ];
     const bad = await request(app)
@@ -233,6 +241,7 @@ describe("Bank transfers", () => {
       .field("name", "Sponsor Sam").field("email", "sam@example.com").field("phone", "0813")
       .field("payingFor", "programme").field("programmeSlug", "hybrid-3-month").field("option", "instalment")
       .field("amount", "175000").field("people", JSON.stringify(people))
+      .field("paidOn", "2026-12-21")
       .attach("receipt", receipt, { filename: "r.pdf", contentType: "application/pdf" });
     assert.equal(bad.status, 400, "one instalment is not enough for two people");
     assert.match(bad.body.error, /₦350,000 for 2 people/);
@@ -242,6 +251,7 @@ describe("Bank transfers", () => {
       .field("name", "Sponsor Sam").field("email", "sam@example.com").field("phone", "0813")
       .field("payingFor", "programme").field("programmeSlug", "hybrid-3-month").field("option", "full")
       .field("people", JSON.stringify(people))
+      .field("paidOn", "2026-12-21")
       .attach("receipt", receipt, { filename: "r.pdf", contentType: "application/pdf" });
     assert.equal(res.status, 201, JSON.stringify(res.body));
     const claim = await TransferClaim.findOne({ where: { email: "sam@example.com" } });
@@ -269,6 +279,7 @@ describe("Bank transfers", () => {
       .field("name", "Sponsor Sue").field("email", "sue@example.com").field("phone", "0814")
       .field("payingFor", "course").field("courseIds", paidCourse.id)
       .field("people", JSON.stringify([{ name: "No Email", email: "" }]))
+      .field("paidOn", "2026-12-21")
       .attach("receipt", receipt, { filename: "r.pdf", contentType: "application/pdf" });
     assert.equal(res.status, 400);
   });
@@ -306,7 +317,7 @@ describe("Bank transfers", () => {
 });
 
 describe("Free class feedback", () => {
-  it("asks for feedback before the free class certificate, then issues it", async () => {
+  it("asks for feedback before the certificate, then issues it", async () => {
     const learner = await createUser({ role: "user", email: "learner@example.com" });
     const token = signTokenFor(learner);
     await Enrollment.create({ userId: learner.id, courseId: freeCourse.id, isCompleted: true, completedAt: new Date() });

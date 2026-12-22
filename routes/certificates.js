@@ -37,9 +37,9 @@ router.post("/issue", protect, async (req, res, next) => {
     ]);
     if (!course) return res.status(404).json({ error: "Course not found" });
 
-    // Free classes ask for feedback before the certificate (Esther, 22 December 2026).
-    const isFree = course.pricingType === "free" || Number(course.price || 0) === 0;
-    if (isFree && !(await CourseFeedback.findOne({ where: { userId: req.user.id, courseId } }))) {
+    // Every course asks for feedback before the certificate (Esther, 22 December 2026).
+    // Certificates already issued are not affected.
+    if (!(await CourseFeedback.findOne({ where: { userId: req.user.id, courseId } }))) {
       return res.status(428).json({ error: "Please share your feedback to get your certificate.", needsFeedback: true });
     }
 
