@@ -110,7 +110,7 @@ function perksBlock(programme) {
 
 // ── Programme emails ─────────────────────────────────────────────────────────
 
-export async function programmeWelcome({ user, programme, pe, summary, amount, accountCreated }) {
+export async function programmeWelcome({ user, programme, pe, summary, amount, accountCreated, complimentary = false }) {
   const open = summary.modules.filter((m) => m.unlocked);
   const passwordNote = accountCreated
     ? p(
@@ -122,16 +122,18 @@ export async function programmeWelcome({ user, programme, pe, summary, amount, a
     eyebrow: "Welcome to the programme",
     title: `You are in, ${String(user.name || "").split(" ")[0] || "welcome"}!`,
     body: `
-      ${p(`Hi ${firstName(user)}, we have received your payment of <strong>${naira(amount)}</strong>. You are now enrolled on the <strong>${escapeHtml(programme.name)}</strong>${pe.intake ? `, ${escapeHtml(pe.intake)}` : ""}.`)}
+      ${complimentary
+        ? p(`Hi ${firstName(user)}, the School of Events Africa team has given you free access to the <strong>${escapeHtml(programme.name)}</strong>. Every module is open for you, and there is nothing to pay.`)
+        : p(`Hi ${firstName(user)}, we have received your payment of <strong>${naira(amount)}</strong>. You are now enrolled on the <strong>${escapeHtml(programme.name)}</strong>${pe.intake ? `, ${escapeHtml(pe.intake)}` : ""}.`)}
       ${passwordNote}
-      ${table([
+      ${complimentary ? "" : table([
         ["Programme", programme.name],
         ["Paid so far", `${naira(summary.amountPaid)} of ${naira(programme.price)}`],
         ...(summary.status === "paid" ? [] : scheduleRows(summary)),
       ])}
       ${perksBlock(programme)}
       ${open.length ? p("These modules are open for you now:") + moduleList(open) : ""}
-      ${summary.status === "paid" ? p("You have paid in full, so every module is open.") : p("The rest unlock as each instalment comes in. If you are paying monthly by card, Paystack charges it automatically, and we will remind you a few days before.")}
+      ${complimentary ? "" : summary.status === "paid" ? p("You have paid in full, so every module is open.") : p("The rest unlock as each instalment comes in. If you are paying monthly by card, Paystack charges it automatically, and we will remind you a few days before.")}
       ${p("All live classes are virtual. Your live classes, mentorship sessions and Town Halls will be added to your calendar once they are scheduled.")}
     `,
     action: { href: dashboard(), label: "Go to my programme" },
@@ -468,4 +470,156 @@ export async function sponsorConfirmed({ claim, item, people }) {
     signoff: "With gratitude,",
   });
   return safeSend({ to: claim.email, subject: "Your sponsorship is confirmed", html, kind: "sponsor_confirmed" });
+}
+
+// ── Nearly done with the online classes (Esther, 25 December 2026) ──────────────
+
+const LIVE_START = "Tuesday 19 January 2027";
+
+/**
+ * Sent when a programme learner has finished most of their online classes (80%),
+ * and again with the booking link once the team adds it. Points them to the live
+ * classes, mentorship and community that come with their programme, and asks
+ * 12-month learners for their book delivery details.
+ */
+export async function liveSessionsReady({ user, programme, pe, bookingLink = "", needsBook = false, bookingOnly = false }) {
+  const bookBlock = needsBook
+    ? p(`Your programme also comes with a free copy of <strong>Money on the Table</strong> by Adesuwa Olanrewaju-Dada. Please send us your delivery details on your programme page, so we can get it to you: <a href="${escapeHtml(appUrl("/my-programme#book"))}" style="color:#a16207;font-weight:700;">Send my delivery details</a>.`)
+    : "";
+  const bookingBlock = bookingLink
+    ? p("Book your slots for the live classes and one-to-one mentorship sessions using the button below.")
+    : p(`The live classes and mentorship sessions begin on <strong>${LIVE_START}</strong>. We will send you a link to book your slots before then.`);
+  const html = emailLayout({
+    preview: bookingOnly ? "Book your live class and mentorship slots." : "Your live classes are waiting.",
+    eyebrow: bookingOnly ? "Book your slots" : "You are nearly there",
+    title: bookingOnly ? "Book your live sessions" : "Your live classes are waiting",
+    body: `
+      ${bookingOnly
+        ? p(`Hi ${firstName(user)}, the booking calendar for your live classes and one-to-one mentorship on the <strong>${escapeHtml(programme.name)}</strong> is now open.`)
+        : p(`Hi ${firstName(user)}, well done. You have finished most of your online classes on the <strong>${escapeHtml(programme.name)}</strong>.`) +
+          p("Your online classes are only one part of your programme. Next come the live classes, your mentorship sessions and our community, where you learn with your facilitators and classmates.")}
+      ${bookingOnly ? "" : perksBlock(programme)}
+      ${bookingBlock}
+      ${bookBlock}
+      ${p("If you have any questions, reply to this email or chat with us on WhatsApp on 0903 948 3245.")}
+    `,
+    action: bookingLink
+      ? { href: bookingLink, label: "Book my slots" }
+      : { href: dashboard(), label: "Go to my programme" },
+    footerNote: `You are receiving this because you are enrolled on the ${programme.name}.`,
+    signoff: "Yours in Events,",
+  });
+  return safeSend({
+    to: user.email,
+    subject: bookingOnly ? "Book your live classes and mentorship" : "Your live classes are waiting",
+    html,
+    kind: bookingOnly ? "live_booking" : "nearly_done",
+  });
+}
+
+// ── Partner enquiries, webinar sign-ups, sponsor codes ─────────────────────────
+
+export async function partnerEnquiryReceived({ enquiry }) {
+  const html = emailLayout({
+    preview: "We have received your partnership enquiry.",
+    eyebrow: "Partner with us",
+    title: "Thank you for reaching out",
+    body: `
+      ${p(`Hi ${escapeHtml(String(enquiry.contactName).split(" ")[0] || "there")}, thank you for your interest in partnering with ${BRAND_NAME} on behalf of <strong>${escapeHtml(enquiry.organisation)}</strong>.`)}
+      ${p("We have received your enquiry. A member of our team will review it and reach out to you within five working days to discuss your goals, your group and how we can work together.")}
+      ${p("If anything is urgent, reply to this email or chat with us on WhatsApp on 0903 948 3245.")}
+    `,
+    footerNote: `You are receiving this because you sent an enquiry to ${BRAND_NAME}.`,
+    signoff: "Yours in Events,",
+  });
+  return safeSend({ to: enquiry.email, subject: "We have received your partnership enquiry", html, kind: "partner_enquiry" });
+}
+
+function webinarRows(details) {
+  return table([
+    ["Webinar", details.title],
+    ["Date", details.date || "To be announced"],
+    ...(details.time ? [["Time", details.time]] : []),
+    ...(details.host ? [["Host", details.host]] : []),
+    ["Where", "Online. The joining link comes by email before the webinar."],
+  ]);
+}
+
+export async function webinarRegistered({ registration, details }) {
+  const html = emailLayout({
+    preview: `You are registered for ${details.title}.`,
+    eyebrow: "Free webinar",
+    title: "Your seat is saved",
+    body: `
+      ${p(`Hi ${escapeHtml(String(registration.name).split(" ")[0] || "there")}, thank you for registering for our free webinar, <strong>${escapeHtml(details.title)}</strong>.`)}
+      ${webinarRows(details)}
+      ${details.link ? p(`Join here: <a href="${escapeHtml(details.link)}" style="color:#a16207;font-weight:700;">${escapeHtml(details.link)}</a>`) : p("We will email you the full details and the joining link as soon as they are confirmed.")}
+    `,
+    footerNote: `You are receiving this because you registered for a ${BRAND_NAME} webinar.`,
+    signoff: "Yours in Events,",
+  });
+  return safeSend({ to: registration.email, subject: `You are registered: ${details.title}`, html, kind: "webinar_registered" });
+}
+
+export async function webinarUpdate({ registration, details, message = "" }) {
+  const html = emailLayout({
+    preview: `Details for ${details.title}.`,
+    eyebrow: "Free webinar",
+    title: "Here are the details",
+    body: `
+      ${p(`Hi ${escapeHtml(String(registration.name).split(" ")[0] || "there")}, thank you for registering for <strong>${escapeHtml(details.title)}</strong>. Here are the details.`)}
+      ${message ? p(escapeHtml(message)) : ""}
+      ${webinarRows(details)}
+      ${details.link ? p(`Join here: <a href="${escapeHtml(details.link)}" style="color:#a16207;font-weight:700;">${escapeHtml(details.link)}</a>`) : ""}
+    `,
+    action: details.link ? { href: details.link, label: "Join the webinar" } : undefined,
+    footerNote: `You are receiving this because you registered for a ${BRAND_NAME} webinar.`,
+    signoff: "Yours in Events,",
+  });
+  return safeSend({ to: registration.email, subject: `Webinar details: ${details.title}`, html, kind: "webinar_update" });
+}
+
+export async function sponsoredWelcome({ user, what, sponsor, accountCreated }) {
+  const passwordNote = accountCreated
+    ? p(`To sign in for the first time, go to <a href="${escapeHtml(appUrl("/forgot-password"))}" style="color:#a16207;font-weight:700;">Forgot password</a>, enter <strong>${escapeHtml(user.email)}</strong> and choose your own password.`)
+    : "";
+  const html = emailLayout({
+    preview: `Your sponsored place on ${what} is confirmed.`,
+    eyebrow: "Sponsored place",
+    title: `You are in, ${String(user.name || "").split(" ")[0] || "welcome"}!`,
+    body: `
+      ${p(`Hi ${firstName(user)}, your sponsored place on <strong>${escapeHtml(what)}</strong> is confirmed${sponsor ? `, thanks to <strong>${escapeHtml(sponsor)}</strong>` : ""}. There is nothing to pay.`)}
+      ${passwordNote}
+    `,
+    action: { href: appUrl("/my-learning"), label: "Start learning" },
+    footerNote: `You are receiving this because you used a sponsor code with ${BRAND_NAME}.`,
+    signoff: "Yours in Events,",
+  });
+  return safeSend({ to: user.email, subject: "Your sponsored place is confirmed", html, kind: "sponsored_welcome" });
+}
+
+/** Sent to a sponsor once their payment is in, with the code to share. */
+export async function sponsorshipPaid({ order, coupon, packageName }) {
+  const where = coupon.appliesTo === "starter" ? appUrl(`/courses?code=${coupon.code}`) : appUrl(`/join?code=${coupon.code}`);
+  const html = emailLayout({
+    preview: `Your sponsor code for ${order.seats} ${order.seats === 1 ? "place" : "places"}: ${coupon.code}`,
+    eyebrow: "SOEA Futures Scholarship",
+    title: "Thank you for sponsoring",
+    body: `
+      ${p(`Hi ${escapeHtml(String(order.contactName).split(" ")[0] || "there")}, thank you. We have received your payment for <strong>${order.seats} ${escapeHtml(packageName)} ${order.seats === 1 ? "place" : "places"}</strong> for ${escapeHtml(order.organisation)}.`)}
+      ${p("Here is your sponsor code. Share it with the people you are sponsoring. Each person uses it once to join for free, until all your places are taken.")}
+      <p style="margin:0 0 16px;font-size:26px;font-weight:800;letter-spacing:2px;background:#fef9c3;border-radius:10px;padding:14px 18px;text-align:center;">${escapeHtml(coupon.code)}</p>
+      ${p(`They can go straight to <a href="${escapeHtml(where)}" style="color:#a16207;font-weight:700;">${escapeHtml(where)}</a>, create an account and enter the code.${coupon.appliesTo === "starter" ? " Each person chooses their own three online courses." : ""}`)}
+      ${table([
+        ["Package", packageName],
+        ["Places", String(order.seats)],
+        ["Amount paid", `₦${Number(order.amount).toLocaleString("en-NG")}`],
+        ["Reference", order.reference],
+      ])}
+      ${p("A member of our team will also reach out to you, to thank you and to agree how you would like to receive progress updates.")}
+    `,
+    footerNote: `You are receiving this because you sponsored places with ${BRAND_NAME}.`,
+    signoff: "Yours in Events,",
+  });
+  return safeSend({ to: order.email, subject: `Your sponsor code: ${coupon.code}`, html, kind: "sponsorship_paid" });
 }

@@ -8,6 +8,7 @@ import Payment from "../models/Payment.js";
 import User from "../models/User.js";
 import BookPreorder from "../models/BookPreorder.js";
 import { applyPreorderPaystackResult } from "./preorders.js";
+import { confirmSponsorPayment } from "./sponsorships.js";
 import ProgrammePayment from "../models/ProgrammePayment.js";
 import {
   handleInvoiceFailed,
@@ -869,6 +870,16 @@ router.post("/webhook", async (req, res, next) => {
     // preorders use a "motd-" reference prefix (see routes/preorders.js) —
     // anything else is assumed to be a course payment, the original use of
     // this route.
+    // Sponsors paying for places on the Partner with us page ("spons-" references).
+    if (event?.event === "charge.success" && event.data?.reference?.startsWith("spons-")) {
+      const order = await confirmSponsorPayment(event.data.reference);
+      paymentLog(order ? "info" : "warn", order ? "webhook_sponsorship_processed" : "webhook_sponsorship_not_found", {
+        reference: event.data.reference,
+        status: order?.status,
+      });
+      return res.sendStatus(200);
+    }
+
     if (event?.event === "charge.success" && event.data?.reference?.startsWith("motd-")) {
       const preorder = await BookPreorder.findOne({
         where: { reference: event.data.reference },

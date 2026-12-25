@@ -5,6 +5,7 @@ import Certificate from "../models/Certificate.js";
 import Enrollment from "../models/Enrollment.js";
 import Course from "../models/Course.js";
 import User from "../models/User.js";
+import ProgrammeCertificate from "../models/ProgrammeCertificate.js";
 import { protect } from "../middleware/auth.js";
 
 const router = express.Router();
@@ -86,6 +87,20 @@ router.get("/verify/:certificateId", async (req, res, next) => {
       where: { certificateId: req.params.certificateId.toUpperCase() },
     });
     if (!certificate) {
+      const pc = await ProgrammeCertificate.findOne({
+        where: { certificateId: req.params.certificateId.toUpperCase() },
+      });
+      if (pc) {
+        return res.json({
+          valid: true,
+          certificateId: pc.certificateId,
+          studentName: pc.studentName,
+          courseName: pc.programmeName,
+          instructorName: null,
+          issuedAt: pc.issuedAt,
+          programme: true,
+        });
+      }
       return res.status(404).json({ valid: false, error: "Certificate not found" });
     }
     res.json({

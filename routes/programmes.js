@@ -36,6 +36,17 @@ import { runDailyJob } from "../services/dailyJob.js";
 import { ensureModuleQuizzes } from "../services/quizBank.js";
 import * as notify from "../services/notifications.js";
 import { addMonths } from "../services/programmes.js";
+import { getSetting, setSetting } from "../models/SiteSetting.js";
+import {
+  programmeProgress,
+  programmeCertificateStatus,
+  issueProgrammeCertificate,
+  publicProgrammeCertificate,
+} from "../services/progress.js";
+import EmailLog from "../models/EmailLog.js";
+
+export const BOOKING_LINK_KEY = "liveBookingLink";
+const BOOK_PROGRAMME = "professional-year";
 
 const router = express.Router();
 
@@ -81,8 +92,98 @@ router.get("/my", protect, async (req, res, next) => {
       order: [["createdAt", "ASC"]],
     });
     const summaries = [];
-    for (const pe of enrolments) summaries.push(await programmeSummary(pe, pe.Programme));
+    const progress = await programmeProgress([req.user.id]);
+    const bookingLink = await getSetting(BOOKING_LINK_KEY);
+    for (const pe of enrolments) {
+      const summary = await programmeSummary(pe, pe.Programme);
+      summaries.push({
+        ...summary,
+        progress: progress.get(req.user.id),
+        certificate: await programmeCertificateStatus(req.user.id, pe, pe.Programme),
+        liveBookingLink: pe.status === "paused" ? "" : bookingLink,
+        book: pe.Programme.slug === BOOK_PROGRAMME
+          ? { included: true, details: parseBook(pe.bookDelivery), sentAt: pe.bookDeliveryAt }
+          : { included: false },
+      });
+    }
     res.json({ enrolments: summaries });
+  } catch (err) {
+    next(err);
+  }
+});
+
+function parseBook(text) {
+  if (!text) return null;
+  try { return JSON.parse(text); } catch { return null; }
+}
+
+async function myEnrolment(req) {
+  return ProgrammeEnrollment.findOne({
+    where: { id: req.params.id, userId: req.user.id },
+    include: [{ model: Programme }, { model: User }],
+  });
+}
+
+// POST /api/programmes/my/:id/book — delivery details for the free book (12-month plan).
+router.post("/my/:id/book", protect, async (req, res, next) => {
+  try {
+    const pe = await myEnrolment(req);
+    if (!pe) return res.status(404).json({ error: "Not found" });
+    if (pe.Programme.slug !== BOOK_PROGRAMME) {
+      return res.status(400).json({ error: "The free book comes with the 12-month programme." });
+    }
+    const clean = (v) => String(v ?? "").trim().slice(0, 500);
+    const details = {
+      fullName: clean(req.body?.fullName),
+      phone: clean(req.body?.phone),
+      address: clean(req.body?.address),
+      city: clean(req.body?.city),
+      state: clean(req.body?.state),
+    };
+    const missing = Object.entries(details).filter(([, v]) => !v).map(([k]) => k);
+    if (missing.length) {
+      return res.status(400).json({ error: "Please fill in every delivery detail.", missing });
+    }
+    await pe.update({ bookDelivery: JSON.stringify(details), bookDeliveryAt: new Date() });
+    await notify.teamNote({
+      subject: `Book delivery details: ${pe.User.name}`,
+      intro: `${pe.User.name} has sent their delivery details for Money on the Table (${pe.Programme.name}).`,
+      rows: [
+        ["Name on delivery", details.fullName],
+        ["Phone", details.phone],
+        ["Address", details.address],
+        ["City", details.city],
+        ["State", details.state],
+        ["Learner email", pe.User.email],
+      ],
+      link: { href: "/dashboard/programme-learners", label: "Open programme learners" },
+    });
+    res.json({ message: "Thank you. We will send your book to this address.", details });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/programmes/my/:id/certificate — the whole-programme certificate (issued once every module is done).
+router.post("/my/:id/certificate", protect, async (req, res, next) => {
+  try {
+    const pe = await myEnrolment(req);
+    if (!pe) return res.status(404).json({ error: "Not found" });
+    const status = await programmeCertificateStatus(req.user.id, pe, pe.Programme);
+    if (!status.eligible && !status.certificate && status.modulesDone >= status.modulesTotal) {
+      return res.status(403).json({
+        error: `Please share your review on every course first: ${status.reviewsMissing.map((c) => c.title).join(", ")}.`,
+        ...status,
+      });
+    }
+    if (!status.eligible && !status.certificate) {
+      return res.status(403).json({
+        error: `Finish every module to get your programme certificate. You have finished ${status.modulesDone} of ${status.modulesTotal}.`,
+        ...status,
+      });
+    }
+    const cert = await issueProgrammeCertificate(req.user.id, pe.Programme);
+    res.json({ certificate: publicProgrammeCertificate(cert) });
   } catch (err) {
     next(err);
   }
@@ -148,6 +249,9 @@ function learnerRow(pe) {
     source: pe.source,
     instalmentsGranted: pe.instalmentsGranted,
     manualBilling: pe.manualBilling,
+    complimentary: pe.source === "complimentary",
+    book: parseBook(pe.bookDelivery),
+    bookSentAt: pe.bookDeliveryAt,
     createdAt: pe.createdAt,
   };
 }
@@ -164,8 +268,9 @@ router.get("/admin/learners", protect, adminOnly, async (_req, res, next) => {
     });
     const soon = Date.now() + 7 * 86400000;
     const live = rows.filter((r) => r.status !== "cancelled");
+    const progress = await programmeProgress(rows.map((r) => r.userId));
     res.json({
-      learners: rows.map(learnerRow),
+      learners: rows.map((r) => ({ ...learnerRow(r), progress: progress.get(r.userId) || null })),
       stats: {
         total: live.length,
         paidInFull: live.filter((r) => r.status === "paid").length,
@@ -174,7 +279,11 @@ router.get("/admin/learners", protect, adminOnly, async (_req, res, next) => {
         ).length,
         paused: live.filter((r) => r.status === "paused").length,
         collected: live.reduce((sum, r) => sum + Number(r.amountPaid), 0),
+        complimentary: live.filter((r) => r.source === "complimentary").length,
+        nearlyDone: [...progress.values()].filter((p) => p.stage === "nearly_done").length,
+        finished: [...progress.values()].filter((p) => p.stage === "finished").length,
       },
+      liveBookingLink: await getSetting(BOOKING_LINK_KEY),
       programmes: (await Programme.findAll({ order: [["price", "ASC"]] })).map(publicProgramme),
       intakes: INTAKES,
     });
@@ -182,6 +291,61 @@ router.get("/admin/learners", protect, adminOnly, async (_req, res, next) => {
     next(err);
   }
 });
+
+// GET/PUT /api/programmes/admin/settings — the live-session booking link (Google Calendar).
+router.get("/admin/settings", protect, adminOnly, async (_req, res, next) => {
+  try {
+    res.json({ liveBookingLink: await getSetting(BOOKING_LINK_KEY) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put("/admin/settings", protect, strictAdminOnly, async (req, res, next) => {
+  try {
+    const link = String(req.body?.liveBookingLink ?? "").trim();
+    if (link && !/^https:\/\/\S+$/i.test(link)) {
+      return res.status(400).json({ error: "The booking link must start with https://" });
+    }
+    await setSetting(BOOKING_LINK_KEY, link);
+    res.json({ liveBookingLink: link, message: link ? "Booking link saved." : "Booking link removed." });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/programmes/admin/send-booking-link — email the booking link to every
+// programme learner who is nearly done or finished (each person once).
+router.post("/admin/send-booking-link", protect, strictAdminOnly, async (_req, res, next) => {
+  try {
+    const link = await getSetting(BOOKING_LINK_KEY);
+    if (!link) return res.status(400).json({ error: "Add the booking link first." });
+    const rows = await ProgrammeEnrollment.findAll({
+      where: { status: { [Op.in]: ["active", "paid"] }, source: { [Op.ne]: "complimentary" } },
+      include: [{ model: User }, { model: Programme }],
+    });
+    const progress = await programmeProgress(rows.map((r) => r.userId));
+    let sent = 0;
+    for (const pe of rows) {
+      const pr = progress.get(pe.userId);
+      if (!pr || (pr.stage !== "nearly_done" && pr.stage !== "finished")) continue;
+      const [, created] = await EmailLog.findOrCreate({
+        where: { key: `booking:${pe.id}` },
+        defaults: { key: `booking:${pe.id}`, kind: "live_booking", userId: pe.userId, to: pe.User.email },
+      });
+      if (!created) continue;
+      await notify.liveSessionsReady({ user: pe.User, programme: pe.Programme, pe, bookingLink: link, needsBook: needsBook(pe), bookingOnly: true });
+      sent += 1;
+    }
+    res.json({ sent, message: sent ? `Sent the booking link to ${plural(sent, "learner")}.` : "Everyone who is nearly done already has the link." });
+  } catch (err) {
+    next(err);
+  }
+});
+
+export function needsBook(pe) {
+  return pe.Programme?.slug === BOOK_PROGRAMME && !pe.bookDelivery;
+}
 
 // GET /api/programmes/admin/learners/:id
 router.get("/admin/learners/:id", protect, adminOnly, async (req, res, next) => {
@@ -229,6 +393,7 @@ router.post("/admin/learners", protect, strictAdminOnly, async (req, res, next) 
       sendWelcome,
       instalmentsGranted,
       manualBilling,
+      complimentary,
     } = req.body || {};
     if (!name || !email) {
       return res.status(400).json({ error: "Name and email are required" });
@@ -246,6 +411,7 @@ router.post("/admin/learners", protect, strictAdminOnly, async (req, res, next) 
       sendWelcome: sendWelcome !== false,
       instalmentsGranted,
       manualBilling,
+      complimentary: complimentary === true,
     });
     res.status(201).json({
       message: `${result.user.name} is enrolled on the ${result.programme.name}.`,

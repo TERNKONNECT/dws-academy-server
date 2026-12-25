@@ -680,12 +680,16 @@ export async function adminEnrolLearner({
   sendWelcome = true,
   instalmentsGranted = 0,
   manualBilling = false,
+  complimentary = false,
 }) {
   const programme = await Programme.findOne({ where: { slug: programmeSlug } });
   if (!programme) {
     const err = new Error("Choose a programme");
     err.status = 400;
     throw err;
+  }
+  if (complimentary) {
+    return enrolComplimentary({ name, email, phone, programme, intake, note, adminId, sendWelcome });
   }
   const amount = Math.round(Number(amountPaid));
   if (!Number.isFinite(amount) || amount <= 0) {
@@ -732,6 +736,51 @@ export async function adminEnrolLearner({
     await notifyAfterPayment({ user, programme, result, amount, accountCreated: created });
   }
   return { user, pe: result.pe, programme, accountCreated: created };
+}
+
+/**
+ * Free or test access (Esther, 25 December 2026): every module open, no payment,
+ * no reminders or pauses, and nothing counted as revenue. For the team's own test
+ * accounts, staff and guests.
+ */
+export async function enrolComplimentary({ name, email, phone, programme, intake, note, adminId, sendWelcome, source = "complimentary", user: knownUser = null }) {
+  const { user, created } = knownUser ? { user: knownUser, created: false } : await findOrCreateLearner({ email, name });
+  const [pe, peCreated] = await ProgrammeEnrollment.findOrCreate({
+    where: { userId: user.id, programmeId: programme.id },
+    defaults: {
+      userId: user.id,
+      programmeId: programme.id,
+      paymentMode: "full",
+      status: "paid",
+      intake: intake || currentIntakeLabel(),
+      phone: phone || "",
+      source,
+      enrolledBy: adminId,
+      notes: note,
+      instalmentsGranted: programme.instalmentCount,
+      manualBilling: true,
+      startedAt: new Date(),
+    },
+  });
+  if (!peCreated) {
+    if (source !== "complimentary" && pe.status !== "cancelled") {
+      const err = new Error(`You are already on the ${programme.name}.`);
+      err.status = 409;
+      throw err;
+    }
+    await pe.update({
+      instalmentsGranted: programme.instalmentCount,
+      manualBilling: true,
+      status: pe.status === "cancelled" || pe.status === "paused" ? "paid" : pe.status,
+      pausedAt: null,
+    });
+  }
+  await syncProgrammeAccess(pe, programme);
+  if (sendWelcome) {
+    const summary = await programmeSummary(pe, programme);
+    await notify.programmeWelcome({ user, programme, pe, summary, amount: 0, accountCreated: created, complimentary: true });
+  }
+  return { user, pe, programme, accountCreated: created };
 }
 
 /** Pauses one enrolment (the daily job calls this for overdue instalments). */

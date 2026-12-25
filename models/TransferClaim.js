@@ -29,6 +29,10 @@ const TransferClaim = sequelize.define(
     deliveryDetails: { type: DataTypes.TEXT, allowNull: false, defaultValue: "" },
     /** For the programme: "full" or "instalment", as the payer chose it. */
     option: { type: DataTypes.STRING, allowNull: false, defaultValue: "" },
+    // Sponsorship paid by transfer (Partner with us page): package, places, organisation.
+    sponsorPackage: { type: DataTypes.STRING, allowNull: true },
+    seats: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+    organisation: { type: DataTypes.STRING, allowNull: false, defaultValue: "" },
     amount: { type: DataTypes.INTEGER, allowNull: false },
     paidOn: { type: DataTypes.DATEONLY, allowNull: true },
     note: { type: DataTypes.TEXT, allowNull: false, defaultValue: "" },

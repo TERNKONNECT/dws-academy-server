@@ -3,6 +3,20 @@ import { sendEmail } from "../config/email.js";
 
 const router = express.Router();
 
+const esc = (v) =>
+  String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+// Esther, 25 December 2026: sponsored places depend on partnerships.
+function categoryNote(category) {
+  if (/scholar|sponsor/i.test(category)) {
+    return `<p>Sponsored places depend on our partnerships with government agencies, companies and other organisations. As soon as a partnership opens sponsored places, we will reach out to you with the details.</p>`;
+  }
+  if (/partner/i.test(category)) {
+    return `<p>Thank you for your interest in partnering with us. A member of our team will review your message and reach out to discuss how we can work together.</p>`;
+  }
+  return `<p>Our team will review your message and get back to you within 24 hours.</p>`;
+}
+
 const CONTACT_FROM =
   process.env.CONTACT_EMAIL_FROM || "School of Events Africa <noreply@schoolofeventsafrica.com>";
 
@@ -47,10 +61,10 @@ router.post("/", async (req, res, next) => {
         to: email,
         subject: "We have received your request - School of Events Africa",
         html: `
-          <h2>Hi ${firstName},</h2>
+          <h2>Hi ${esc(firstName)},</h2>
           <p>Thank you for getting in touch with us at School of Events Africa!</p>
-          <p>This is to confirm that we have received your request regarding <strong>${category}</strong>.</p>
-          <p>Our team will review your message and get back to you within 24 hours.</p>
+          <p>This is to confirm that we have received your request regarding <strong>${esc(category)}</strong>.</p>
+          ${categoryNote(category)}
           <br/>
           <p>Best Regards,</p>
           <p>The School of Events Africa Team</p>

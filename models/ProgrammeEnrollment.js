@@ -53,6 +53,9 @@ const ProgrammeEnrollment = sequelize.define(
     // True when the team manages this learner's payments: no due dates, reminders
     // or automatic pausing.
     manualBilling: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+    // Delivery details for the free book (12-month learners), as JSON text.
+    bookDelivery: { type: DataTypes.TEXT, allowNull: false, defaultValue: "" },
+    bookDeliveryAt: { type: DataTypes.DATE, allowNull: true },
   },
   {
     tableName: "programme_enrollments",

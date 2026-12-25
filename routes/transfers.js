@@ -26,6 +26,9 @@ import { PRICE_PER_COPY_NGN, applyPreorderPaystackResult } from "./preorders.js"
  * team checks the money arrived and clicks Approve, which onboards them exactly
  * like a Paystack payment (account, access and welcome email).
  */
+import { readSponsorChoice } from "./sponsorships.js";
+import { createSponsorOrder, fulfilSponsorOrder, findPackage } from "../services/sponsorship.js";
+
 const router = express.Router();
 
 const receiptUpload = memoryUpload({
@@ -68,7 +71,14 @@ function readPeople(raw) {
   return people;
 }
 
+function sponsorshipText(claim, packName) {
+  return `Sponsorship: ${claim.seats} ${packName || claim.sponsorPackage} ${claim.seats === 1 ? "place" : "places"} for ${claim.organisation}`;
+}
+
 async function describe(claim) {
+  if (claim.payingFor === "sponsorship") {
+    return sponsorshipText(claim, (await findPackage(claim.sponsorPackage))?.name);
+  }
   if (claim.payingFor === "book") {
     return `${BOOK_TITLE} (${claim.bookQuantity} ${claim.bookQuantity === 1 ? "copy" : "copies"})`;
   }
@@ -108,7 +118,8 @@ router.post("/", receiptUpload.single("receipt"), async (req, res, next) => {
     let paid;
     let copies = 0;
     // Sponsoring: the amount covers every person on the list (books use copies instead).
-    const people = payingFor === "book" ? [] : readPeople(req.body?.people);
+    const people = payingFor === "book" || payingFor === "sponsorship" ? [] : readPeople(req.body?.people);
+    let sponsor = null;
     if (people === null) {
       return res.status(400).json({
         error: "Please give a full name, a phone number and a different, valid email address for each person you are paying for (up to 20).",
@@ -141,6 +152,17 @@ router.post("/", receiptUpload.single("receipt"), async (req, res, next) => {
         return res.status(400).json({ error: "Please choose the course or courses you paid for." });
       }
       paid = found.reduce((n, c) => n + Number(c.price || 0), 0) * count;
+    } else if (payingFor === "sponsorship") {
+      sponsor = await readSponsorChoice({
+        package: req.body?.sponsorPackage,
+        seats: req.body?.seats,
+        organisation: req.body?.organisation,
+        contactName: name,
+        email: cleanEmail,
+        phone,
+      });
+      if (sponsor.error) return res.status(400).json({ error: sponsor.error });
+      paid = sponsor.pack.price * sponsor.seats;
     } else if (payingFor === "book") {
       copies = Math.max(1, Math.min(100, parseInt(quantity, 10) || 1));
       if (!String(deliveryDetails || "").trim()) {
@@ -171,6 +193,9 @@ router.post("/", receiptUpload.single("receipt"), async (req, res, next) => {
       bookQuantity: copies,
       people,
       deliveryDetails: payingFor === "book" ? String(deliveryDetails).slice(0, 2000) : "",
+      sponsorPackage: sponsor ? sponsor.pack.key : null,
+      seats: sponsor ? sponsor.seats : 0,
+      organisation: sponsor ? sponsor.organisation : "",
       amount: paid,
       paidOn: paidOn || null,
       note: String(note || "").slice(0, 2000),
@@ -221,7 +246,9 @@ router.get("/admin", protect, strictAdminOnly, async (req, res, next) => {
           ...c.toJSON(),
           receiptUrl: await getFileUrl(c.receiptFileId, c.receiptUrl),
           item:
-            c.payingFor === "book"
+            c.payingFor === "sponsorship"
+              ? sponsorshipText(c, (await findPackage(c.sponsorPackage))?.name)
+              : c.payingFor === "book"
               ? `${BOOK_TITLE} (${c.bookQuantity} ${c.bookQuantity === 1 ? "copy" : "copies"})`
               : c.payingFor === "course"
               ? (idsOf(c).map((id) => courses.find((x) => x.id === id)?.title).filter(Boolean).join(", ") || "A course") +
@@ -248,7 +275,21 @@ router.post("/admin/:id/approve", protect, strictAdminOnly, async (req, res, nex
     const amount = Math.round(Number(req.body?.amount || claim.amount));
     const item = await describe(claim);
 
-    if (claim.payingFor === "book") {
+    if (claim.payingFor === "sponsorship") {
+      const pack = await findPackage(claim.sponsorPackage);
+      if (!pack) return res.status(404).json({ error: "That package no longer exists." });
+      const order = await createSponsorOrder({
+        pack,
+        seats: claim.seats,
+        organisation: claim.organisation,
+        contactName: claim.name,
+        email: claim.email,
+        phone: claim.phone,
+        prefix: "spons-transfer",
+      });
+      await order.update({ amount });
+      await fulfilSponsorOrder(order, { channel: "bank_transfer", paidAt: claim.paidOn ? new Date(claim.paidOn) : new Date() });
+    } else if (claim.payingFor === "book") {
       const preorder = await BookPreorder.create({
         fullName: claim.name,
         email: claim.email,
@@ -324,7 +365,12 @@ router.post("/admin/:id/approve", protect, strictAdminOnly, async (req, res, nex
       reviewedBy: req.user.id,
       reviewedAt: new Date(),
     });
-    res.json({ message: `${claim.name} is onboarded for ${item}. They have been emailed.` });
+    res.json({
+      message:
+        claim.payingFor === "sponsorship"
+          ? `Done. ${claim.name} has been emailed a sponsor code for ${claim.seats} ${claim.seats === 1 ? "place" : "places"}.`
+          : `${claim.name} is onboarded for ${item}. They have been emailed.`,
+    });
   } catch (err) {
     next(err);
   }

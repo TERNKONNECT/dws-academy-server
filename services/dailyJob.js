@@ -7,6 +7,8 @@ import ProgrammeEnrollment from "../models/ProgrammeEnrollment.js";
 import EmailLog from "../models/EmailLog.js";
 import Payment from "../models/Payment.js";
 import * as notify from "./notifications.js";
+import { programmeProgress } from "./progress.js";
+import { getSetting } from "../models/SiteSetting.js";
 import {
   isOverdueForPause,
   pauseEnrolment,
@@ -36,7 +38,7 @@ async function once({ key, kind, user }, send) {
 }
 
 export async function runDailyJob(now = new Date()) {
-  const counts = { dueSoon: 0, overdue: 0, paused: 0, nudges: 0, signups: 0, checkouts: 0 };
+  const counts = { dueSoon: 0, overdue: 0, paused: 0, nudges: 0, signups: 0, checkouts: 0, nearlyDone: 0, finished: 0 };
   const programmes = new Map(
     (await Programme.findAll()).map((p) => [p.id, p]),
   );
@@ -99,6 +101,9 @@ export async function runDailyJob(now = new Date()) {
     }
   }
 
+  const progressCounts = await nearlyDoneEmails(programmes);
+  counts.nearlyDone = progressCounts.nearlyDone;
+  counts.finished = progressCounts.finished;
   counts.nudges = await sendNudges(now);
   counts.signups = await sendSignupNudges(now);
   counts.checkouts = await sendCheckoutNudges(now);
@@ -214,4 +219,69 @@ async function sendCheckoutNudges(now) {
     if (didSend) sent += 1;
   }
   return sent;
+}
+
+/**
+ * Learners who have finished most (80%) or all of their online classes: they get
+ * "Your live classes are waiting", and the team gets a note, so someone can reach
+ * out about live classes, mentorship and (12-month plan) the book. Once each.
+ */
+export async function nearlyDoneEmails(programmes) {
+  const out = { nearlyDone: 0, finished: 0 };
+  const rows = await ProgrammeEnrollment.findAll({
+    where: { status: { [Op.in]: ["active", "paid"] }, source: { [Op.ne]: "complimentary" } },
+    include: [{ model: User }],
+  });
+  if (!rows.length) return out;
+  const progress = await programmeProgress(rows.map((r) => r.userId));
+  const bookingLink = await getSetting("liveBookingLink");
+  for (const pe of rows) {
+    const programme = programmes.get(pe.programmeId);
+    const user = pe.User;
+    const pr = progress.get(pe.userId);
+    if (!programme || !user || !pr) continue;
+    const needsBook = programme.slug === "professional-year" && !pe.bookDelivery;
+    if (pr.stage === "nearly_done" || pr.stage === "finished") {
+      const sent = await once({ key: `nearlydone:${pe.id}`, kind: "nearly_done", user }, async () => {
+        await notify.liveSessionsReady({ user, programme, pe, bookingLink, needsBook });
+        await notify.teamNote({
+          subject: `Nearly done: ${user.name}`,
+          intro: `${user.name} has finished ${pr.percent}% of the online classes on the ${programme.name}. It is a good time to reach out about live classes and mentorship.`,
+          rows: [
+            ["Name", user.name],
+            ["Email", user.email],
+            ["Phone", pe.phone],
+            ["Lessons finished", `${pr.lessonsDone} of ${pr.lessonsTotal}`],
+            ["Courses finished", `${pr.coursesDone} of ${pr.coursesTotal}`],
+            ["Book details", programme.slug === "professional-year" ? (pe.bookDelivery ? "Received" : "Not sent yet") : "Not included"],
+          ],
+          link: { href: "/dashboard/programme-learners", label: "Open programme learners" },
+        });
+        if (bookingLink) {
+          await EmailLog.findOrCreate({
+            where: { key: `booking:${pe.id}` },
+            defaults: { key: `booking:${pe.id}`, kind: "live_booking", userId: user.id, to: user.email },
+          });
+        }
+      });
+      if (sent) out.nearlyDone += 1;
+    }
+    if (pr.stage === "finished") {
+      const sent = await once({ key: `finished:${pe.id}`, kind: "finished", user }, async () => {
+        await notify.teamNote({
+          subject: `Finished the online classes: ${user.name}`,
+          intro: `${user.name} has finished every online class that is open on the ${programme.name}.`,
+          rows: [
+            ["Name", user.name],
+            ["Email", user.email],
+            ["Phone", pe.phone],
+            ["Courses finished", `${pr.coursesDone} of ${pr.coursesTotal}`],
+          ],
+          link: { href: "/dashboard/programme-learners", label: "Open programme learners" },
+        });
+      });
+      if (sent) out.finished += 1;
+    }
+  }
+  return out;
 }
