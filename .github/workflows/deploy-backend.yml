@@ -86,6 +86,9 @@ jobs:
             echo "AWS_S3_REGION=${{ secrets.AWS_REGION }}"
             echo "RESEND_API_KEY=${{ secrets.RESEND_API_KEY }}"
             echo "EMAIL_FROM=${{ secrets.EMAIL_FROM }}"
+            # Optional: marketing contact list in Resend (see services/marketingContacts.js).
+            echo "RESEND_SEGMENT_ID=${{ secrets.RESEND_SEGMENT_ID }}"
+            echo "RESEND_CONTACTS_KEY=${{ secrets.RESEND_CONTACTS_KEY }}"
             echo "PAYSTACK_SECRET_KEY=${{ secrets.PAYSTACK_SECRET_KEY }}"
             echo "PAYSTACK_SUBACCOUNT=${{ secrets.PAYSTACK_SUBACCOUNT }}"
             echo "CLOUDINARY_CLOUD_NAME=${{ secrets.CLOUDINARY_CLOUD_NAME }}"

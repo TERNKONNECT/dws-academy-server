@@ -339,6 +339,53 @@ export async function inactivityNudge({ user, days, course }) {
   });
 }
 
+/** Finished a course but has not shared the review yet, so the certificate is waiting. */
+export async function reviewReminder({ user, course }) {
+  const html = emailLayout({
+    preview: "Your certificate is one short review away.",
+    eyebrow: "Your certificate is waiting",
+    title: `Well done on finishing ${escapeHtml(course.title)}`,
+    body: `
+      ${p(`Hi ${firstName(user)}, you have finished <strong>${escapeHtml(course.title)}</strong>. That is a real achievement, and your certificate is ready for you.`)}
+      ${p("To unlock it, please share a short review. It takes about two minutes. Each answer starts with a sentence for you to finish, such as: <em>Before this course, I … Now, I …</em>")}
+      ${p("Your review helps the next event professional decide to start, and it helps us make every class better.")}
+      ${p("Once you have your certificate, share it on LinkedIn, Instagram or WhatsApp and tag <strong>@schoolofevents</strong>. We love celebrating our learners.")}
+    `,
+    action: { href: appUrl(`/certificate/${course.id}`), label: "Share my review and get my certificate" },
+    footerNote: `You are receiving this because you finished a course with ${BRAND_NAME}.`,
+  });
+  return safeSend({
+    to: user.email,
+    subject: "Your certificate is waiting for you",
+    html,
+    kind: "review_reminder",
+  });
+}
+
+/** Started a course but has not finished it yet. */
+export async function finishReminder({ user, course, lessonsLeft }) {
+  const left = lessonsLeft > 0 ? plural(lessonsLeft, "lesson") : "a few steps";
+  const html = emailLayout({
+    preview: `You are ${left} away from your certificate.`,
+    eyebrow: "You are almost there",
+    title: `Finish ${escapeHtml(course.title)} and get your certificate`,
+    body: `
+      ${p(`Hi ${firstName(user)}, you have made a start on <strong>${escapeHtml(course.title)}</strong>. You are only ${left} away from finishing.`)}
+      ${p("When you finish, you share a short review and your certificate is ready straight away, to download and share with your clients and network.")}
+      ${p("Fifteen minutes today is enough to keep moving.")}
+    `,
+    action: { href: appUrl(`/learn/${course.id}`), label: "Continue the class" },
+    footerNote: `You are receiving this because you are learning with ${BRAND_NAME}.`,
+    signoff: "See you in class,",
+  });
+  return safeSend({
+    to: user.email,
+    subject: `You are ${left} away from your certificate`,
+    html,
+    kind: "finish_reminder",
+  });
+}
+
 // ── Team notes ───────────────────────────────────────────────────────────────
 
 /**

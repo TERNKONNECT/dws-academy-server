@@ -254,3 +254,76 @@ describe("Sponsor codes", () => {
     assert.equal(res.status, 400);
   });
 });
+
+describe("Reviews on the course page", () => {
+  it("shows the compulsory review (rating, most useful, first name and initial) and lets the team hide it", async () => {
+    const CourseFeedback = (await import("../models/CourseFeedback.js")).default;
+    const course = await createCourse({ title: "Reviewed Course", createdBy: admin.id });
+    const learner = await createUser({ email: "review.public@example.com", name: "Chioma Grace Okafor" });
+    const fb = await CourseFeedback.create({
+      userId: learner.id, courseId: course.id, rating: 4,
+      mostUseful: "The pricing worksheet.", improve: "PRIVATE improve note", recommend: "Yes", readyForMore: "yes",
+    });
+    const res = await request(app).get(`/api/reviews/${course.id}`);
+    assert.equal(res.status, 200);
+    assert.equal(res.body.totalReviews, 1);
+    assert.equal(res.body.avgRating, 4);
+    assert.equal(res.body.reviews[0].User.name, "Chioma O.");
+    assert.equal(res.body.reviews[0].comment, "The pricing worksheet.");
+    assert.ok(!JSON.stringify(res.body).includes("PRIVATE"));
+    assert.ok(!JSON.stringify(res.body).includes("review.public@example.com"));
+
+    const hide = await request(app).patch(`/api/feedback/admin/${fb.id}`).set(auth(adminToken)).send({ hidden: true });
+    assert.equal(hide.status, 200);
+    const after = await request(app).get(`/api/reviews/${course.id}`);
+    assert.equal(after.body.totalReviews, 0);
+  });
+});
+
+describe("Course reminders and marketing contacts", () => {
+  it("reminds finished learners to review and others to finish, once each, within the daily cap", async () => {
+    const { sendCourseReminders } = await import("../services/dailyJob.js");
+    const course = await createCourse({ title: "Reminder Course", createdBy: admin.id });
+    const old = new Date(Date.now() - 5 * 86400000);
+    const people = [];
+    for (let i = 0; i < 3; i += 1) {
+      const u = await createUser({ email: `rem${i}@example.com`, name: `Rem ${i}` });
+      const e = await Enrollment.create({ userId: u.id, courseId: course.id, isCompleted: i === 0 });
+      await Enrollment.update({ createdAt: old }, { where: { id: e.id }, silent: true });
+      people.push(u);
+    }
+    sent.length = 0;
+    const first = await sendCourseReminders(new Date(), 2);
+    assert.equal(first.review + first.finish, 2, "stays within the cap");
+    assert.equal(first.review, 1, "the finished learner gets the review reminder first");
+    assert.ok(sent.some((m) => m.to === "rem0@example.com" && /certificate is waiting/.test(m.subject)));
+    const second = await sendCourseReminders(new Date(), 10);
+    assert.equal(second.review + second.finish, 1, "the rest go out the next day, nobody twice");
+    const third = await sendCourseReminders(new Date(), 10);
+    assert.equal(third.review + third.finish, 0);
+  });
+
+  it("copies learners into the Resend list once, only when switched on", async () => {
+    const { syncMarketingContacts } = await import("../services/marketingContacts.js");
+    const calls = [];
+    const fake = async (url, opts) => {
+      calls.push(JSON.parse(opts.body));
+      return { ok: true, status: 201 };
+    };
+    delete process.env.RESEND_SEGMENT_ID;
+    assert.equal(await syncMarketingContacts({ fetchImpl: fake }), 0, "off without the segment");
+    process.env.RESEND_SEGMENT_ID = "seg_123";
+    process.env.RESEND_API_KEY = process.env.RESEND_API_KEY || "re_test";
+    const u = await createUser({ email: "contact.me@example.com", name: "Bisi Ade Ola" });
+    await u.update({ emailVerified: true });
+    const n = await syncMarketingContacts({ fetchImpl: fake });
+    assert.ok(n >= 1);
+    const mine = calls.find((c) => c.email === "contact.me@example.com");
+    assert.equal(mine.first_name, "Bisi");
+    assert.deepEqual(mine.segments, [{ id: "seg_123" }]);
+    calls.length = 0;
+    await syncMarketingContacts({ fetchImpl: fake });
+    assert.ok(!calls.some((c) => c.email === "contact.me@example.com"), "never sent twice");
+    delete process.env.RESEND_SEGMENT_ID;
+  });
+});

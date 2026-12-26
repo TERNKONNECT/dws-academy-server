@@ -335,15 +335,48 @@ describe("Free class feedback", () => {
       .send({ rating: 5, mostUseful: "Pricing", improve: "", recommend: "Yes", readyForMore: "yes" });
     assert.equal(missing.status, 400, "the three questions are required");
 
+    const nil = await request(app)
+      .post(`/api/feedback/${freeCourse.id}`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ rating: 5, mostUseful: "NIL", improve: "NIL", recommend: "Yes", readyForMore: "yes" });
+    assert.equal(nil.status, 400);
+    assert.match(nil.body.error, /full sentence/);
+
+    const short = await request(app)
+      .post(`/api/feedback/${freeCourse.id}`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({
+        rating: 5,
+        mostUseful: "Before this course, I guessed. Now, I plan.",
+        improve: "This course would be even better if it had more examples from real weddings and a budget template.",
+        recommend: "I would recommend this course to new planners because it is practical, clear and easy to follow.",
+        readyForMore: "yes",
+      });
+    assert.equal(short.status, 400);
+    assert.equal(short.body.field, "mostUseful");
+    assert.match(short.body.error, /at least 8 words/);
+
+    const dots = await request(app)
+      .post(`/api/feedback/${freeCourse.id}`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({
+        rating: 5,
+        mostUseful: "Before this course, I … Now, I …",
+        improve: "This course would be even better if it had more examples from real weddings and a budget template.",
+        recommend: "I would recommend this course to new planners because it is practical, clear and easy to follow.",
+        readyForMore: "yes",
+      });
+    assert.equal(dots.status, 400);
+
     sent.length = 0;
     const given = await request(app)
       .post(`/api/feedback/${freeCourse.id}`)
       .set("Authorization", `Bearer ${token}`)
       .send({
         rating: 5,
-        mostUseful: "The niche exercise",
-        improve: "More examples",
-        recommend: "Yes, it is practical",
+        mostUseful: "Before this course, I priced events by guessing. Now, I build a budget with a profit margin before I quote.",
+        improve: "This course would be even better if it had more examples from real weddings and a budget template.",
+        recommend: "I would recommend this course to new planners because it is practical, clear and easy to follow.",
         readyForMore: "yes",
         comments: "",
       });

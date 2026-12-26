@@ -96,19 +96,31 @@ router.get("/users", protect, superAdminOnly, async (req, res, next) => {
     const userIds = users.map((u) => u.id);
     const enrollments = await Enrollment.findAll({
       where: { userId: userIds },
-      attributes: ["userId", "courseId"],
+      attributes: ["userId", "courseId", "isCompleted", "createdAt"],
+      include: [{ model: Course, attributes: ["id", "title"] }],
+      order: [["createdAt", "ASC"]],
     });
 
     const userEnrollments = {};
+    const userCourses = {};
     enrollments.forEach((e) => {
       if (!userEnrollments[e.userId]) userEnrollments[e.userId] = [];
+      if (!userCourses[e.userId]) userCourses[e.userId] = [];
       userEnrollments[e.userId].push(e.courseId);
+      userCourses[e.userId].push({
+        id: e.courseId,
+        title: e.Course?.title || "Course",
+        isCompleted: e.isCompleted,
+        enrolledAt: e.createdAt,
+      });
     });
 
     const mappedUsers = users.map((u) => ({
       ...u.toJSON(),
       _id: u.id,
       enrolledCourses: userEnrollments[u.id] || [],
+      // Course names, so the Users page can show what each person is enrolled in.
+      courses: userCourses[u.id] || [],
     }));
     res.json(mappedUsers);
   } catch (err) {

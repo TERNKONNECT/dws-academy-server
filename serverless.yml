@@ -27,6 +27,8 @@ provider:
 functions:
   api:
     handler: lambda.handler
+    # The daily job sends many emails in one request; the web gateway allows 30 seconds.
+    timeout: 29
     events:
       # This catches all HTTP requests and forwards them to your Express app
       - httpApi:

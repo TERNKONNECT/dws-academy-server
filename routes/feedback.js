@@ -5,6 +5,7 @@ import Enrollment from "../models/Enrollment.js";
 import User from "../models/User.js";
 import { protect, strictAdminOnly } from "../middleware/auth.js";
 import * as notify from "../services/notifications.js";
+import { answerProblem } from "../utils/reviewAnswers.js";
 
 /**
  * Feedback a learner gives when they finish a course: a star rating, three guided
@@ -42,8 +43,9 @@ router.post("/:courseId", protect, async (req, res, next) => {
     const readyForMore = clean(req.body?.readyForMore, 20);
     const comments = clean(req.body?.comments);
     if (!(rating >= 1 && rating <= 5)) return res.status(400).json({ error: "Please choose a star rating." });
-    if (!mostUseful || !improve || !recommend) {
-      return res.status(400).json({ error: "Please answer the three questions." });
+    for (const [field, text] of [["mostUseful", mostUseful], ["improve", improve], ["recommend", recommend]]) {
+      const problem = answerProblem(text);
+      if (problem) return res.status(400).json({ error: problem, field });
     }
     if (!READY[readyForMore]) {
       return res.status(400).json({ error: "Please tell us if you are ready to continue with the other courses." });
@@ -97,6 +99,18 @@ router.get("/admin", protect, strictAdminOnly, async (req, res, next) => {
         course: courses.find((c) => c.id === r.courseId) || null,
       })),
     );
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PATCH /api/feedback/admin/:id — show or hide a review on the course page
+router.patch("/admin/:id", protect, strictAdminOnly, async (req, res, next) => {
+  try {
+    const row = await CourseFeedback.findByPk(req.params.id);
+    if (!row) return res.status(404).json({ error: "Feedback not found" });
+    await row.update({ hidden: req.body?.hidden === true });
+    res.json({ id: row.id, hidden: row.hidden });
   } catch (err) {
     next(err);
   }

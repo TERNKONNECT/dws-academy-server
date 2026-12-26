@@ -9,6 +9,8 @@ import Payment from "../models/Payment.js";
 import * as notify from "./notifications.js";
 import { programmeProgress } from "./progress.js";
 import { getSetting } from "../models/SiteSetting.js";
+import CourseFeedback from "../models/CourseFeedback.js";
+import { countLessonsByCourse, countProgressByEnrollment } from "./completion.js";
 import {
   isOverdueForPause,
   pauseEnrolment,
@@ -284,4 +286,88 @@ export async function nearlyDoneEmails(programmes) {
     }
   }
   return out;
+}
+
+/**
+ * Course reminders (Esther, 26 December 2026), once per learner per course:
+ * - finished but no review yet: "Your certificate is waiting" (a day after finishing);
+ * - started but not finished: "You are almost there" (two days after enrolling).
+ * At most COURSE_REMINDERS_PER_DAY a day, so the free email plan's daily limit is
+ * left for welcome emails and password codes; the rest go out on the next days.
+ * The daily workflow calls this in small rounds (each must finish within the
+ * server's time limit) and stops at the day's total.
+ */
+export const COURSE_REMINDERS_PER_DAY = 40;
+
+export async function remindersSentToday(now = new Date()) {
+  const start = new Date(now);
+  start.setUTCHours(0, 0, 0, 0);
+  return EmailLog.count({ where: { key: { [Op.like]: "course-reminder:%" }, createdAt: { [Op.gte]: start } } });
+}
+
+export async function sendCourseReminders(now = new Date(), cap = COURSE_REMINDERS_PER_DAY) {
+  const counts = { review: 0, finish: 0 };
+  const enrolments = await Enrollment.findAll({
+    where: { accessPaused: false, createdAt: { [Op.lte]: new Date(now.getTime() - DAY) } },
+    include: [
+      { model: User, where: { role: "user", isBlocked: false, deactivatedAt: null }, attributes: ["id", "name", "email"] },
+      { model: Course, where: { status: "published" }, attributes: ["id", "title"] },
+    ],
+    order: [["updatedAt", "ASC"]],
+  });
+  if (!enrolments.length) return counts;
+
+  const reviewed = new Set(
+    (
+      await CourseFeedback.findAll({
+        where: { userId: [...new Set(enrolments.map((e) => e.userId))] },
+        attributes: ["userId", "courseId"],
+      })
+    ).map((f) => `${f.userId}:${f.courseId}`),
+  );
+  const already = new Set(
+    (
+      await EmailLog.findAll({
+        where: { key: { [Op.like]: "course-reminder:%" } },
+        attributes: ["key"],
+      })
+    ).map((l) => l.key),
+  );
+  const open = enrolments.filter((e) => !e.isCompleted);
+  const [lessonCounts, doneCounts] = await Promise.all([
+    countLessonsByCourse([...new Set(open.map((e) => e.courseId))]),
+    countProgressByEnrollment(open.map((e) => e.id)),
+  ]);
+
+  const emailedToday = new Set();
+  let sent = 0;
+  // Reviews first: those learners are one step from their certificate.
+  const queue = [
+    ...enrolments.filter((e) => e.isCompleted && !reviewed.has(`${e.userId}:${e.courseId}`)).map((e) => ["review", e]),
+    ...open
+      .filter((e) => now.getTime() - new Date(e.createdAt).getTime() >= 2 * DAY)
+      .map((e) => ["finish", e]),
+  ];
+  for (const [kind, e] of queue) {
+    if (sent >= cap) break;
+    const key = `course-reminder:${kind}:${e.id}`;
+    if (already.has(key) || emailedToday.has(e.userId)) continue;
+    const user = e.User;
+    const course = e.Course;
+    const didSend = await once({ key, kind: `${kind}_reminder`, user }, () =>
+      kind === "review"
+        ? notify.reviewReminder({ user, course })
+        : notify.finishReminder({
+            user,
+            course,
+            lessonsLeft: Math.max(0, (lessonCounts.get(e.courseId) || 0) - (doneCounts.get(e.id) || 0)),
+          }),
+    );
+    if (didSend) {
+      sent += 1;
+      counts[kind] += 1;
+      emailedToday.add(e.userId);
+    }
+  }
+  return counts;
 }

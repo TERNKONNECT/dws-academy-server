@@ -164,3 +164,39 @@ describe("Onboarding: registration, email verification, login", () => {
     assert.equal(res.status, 403);
   });
 });
+
+describe("New-device login code", () => {
+  it("trusts the first device, asks for an emailed code on a new one, then trusts it", async () => {
+    const User = (await import("../models/User.js")).default;
+    const email = "devices@example.com";
+    const password = "Password123!";
+    await User.create({ name: "Dev Ice", email, password, role: "user", emailVerified: true });
+    const laptop = "laptop-device-id-1234567890";
+    const phone = "phone-device-id-0987654321";
+
+    const first = await request(app).post("/api/auth/login").send({ email, password, deviceId: laptop });
+    assert.equal(first.status, 200, "first device is trusted without a code");
+    const again = await request(app).post("/api/auth/login").send({ email, password, deviceId: laptop });
+    assert.equal(again.status, 200, "known device: password only");
+
+    const ask = await request(app).post("/api/auth/login").send({ email, password, deviceId: phone });
+    assert.equal(ask.status, 403);
+    assert.equal(ask.body.code, "DEVICE_CODE_REQUIRED");
+    const noId = await request(app).post("/api/auth/login").send({ email, password });
+    assert.equal(noId.status, 403, "no device id is a new device");
+
+    const wrong = await request(app).post("/api/auth/login").send({ email, password, deviceId: phone, deviceCode: "000000" });
+    assert.equal(wrong.status, 400);
+
+    // Set a known code to finish (the real one went by email).
+    const crypto = await import("node:crypto");
+    const u = await User.findOne({ where: { email } });
+    u.deviceCode = crypto.createHash("sha256").update("123456").digest("hex");
+    u.deviceCodeExpires = new Date(Date.now() + 600000);
+    await u.save();
+    const ok = await request(app).post("/api/auth/login").send({ email, password, deviceId: phone, deviceCode: "123456" });
+    assert.equal(ok.status, 200);
+    const later = await request(app).post("/api/auth/login").send({ email, password, deviceId: phone });
+    assert.equal(later.status, 200, "phone is now trusted");
+  });
+});

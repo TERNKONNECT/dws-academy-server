@@ -3,7 +3,9 @@ import jwt from "jsonwebtoken";
 import crypto from "crypto";
 import User from "../models/User.js";
 import Enrollment from "../models/Enrollment.js";
+import TrustedDevice from "../models/TrustedDevice.js";
 import {
+  newDeviceEmailTemplate,
   passwordResetEmailTemplate,
   sendEmail,
   verificationEmailTemplate,
@@ -128,6 +130,109 @@ function hasValidAdminInvite(user, token) {
   );
 }
 
+/** The website's random device id → a stored hash; "" when missing or malformed. */
+function deviceHashOf(deviceId) {
+  const id = String(deviceId || "");
+  if (!/^[A-Za-z0-9_-]{16,100}$/.test(id)) return "";
+  return crypto.createHash("sha256").update(id).digest("hex");
+}
+
+/** "Chrome on Windows", "Safari on iPhone"… for the new-device email. */
+function deviceLabel(userAgent = "") {
+  const ua = String(userAgent);
+  const browser = /Edg\//.test(ua) ? "Edge" : /Chrome\//.test(ua) ? "Chrome" : /Firefox\//.test(ua) ? "Firefox" : /Safari\//.test(ua) ? "Safari" : "a browser";
+  const os = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android" : /Windows/.test(ua) ? "Windows" : /Mac OS X/.test(ua) ? "Mac" : /Linux/.test(ua) ? "Linux" : "";
+  return os ? `${browser} on ${os}` : browser;
+}
+
+async function trustDevice(user, hash, label) {
+  if (!hash) return;
+  const [device, created] = await TrustedDevice.findOrCreate({
+    where: { userId: user.id, deviceHash: hash },
+    defaults: { userId: user.id, deviceHash: hash, label: label || "", lastUsedAt: new Date() },
+  });
+  if (!created) await device.update({ lastUsedAt: new Date() });
+}
+
+/**
+ * New-device check at login. Returns null when the person may log in, or the
+ * response body asking for the emailed code. A person with no trusted device yet
+ * (everyone, the first time after this was added) has their device trusted
+ * without a code, so the change does not flood inboxes or lock anyone out.
+ */
+async function deviceCheck(user, req) {
+  const hash = deviceHashOf(req.body?.deviceId);
+  const label = deviceLabel(req.headers["user-agent"]);
+  const known = hash ? await TrustedDevice.findOne({ where: { userId: user.id, deviceHash: hash } }) : null;
+  if (known) {
+    await known.update({ lastUsedAt: new Date() });
+    return null;
+  }
+  if ((await TrustedDevice.count({ where: { userId: user.id } })) === 0) {
+    await trustDevice(user, hash, label);
+    return null;
+  }
+  const code = String(req.body?.deviceCode || "").trim();
+  if (code) {
+    if (hashMatches(user.deviceCode, code) && user.deviceCodeExpires && user.deviceCodeExpires > new Date()) {
+      user.deviceCode = null;
+      user.deviceCodeExpires = null;
+      user.otpAttempts = 0;
+      await user.save();
+      await trustDevice(user, hash, label);
+      return null;
+    }
+    user.otpAttempts = (user.otpAttempts || 0) + 1;
+    if (user.otpAttempts >= MAX_OTP_ATTEMPTS) {
+      user.deviceCode = null;
+      user.deviceCodeExpires = null;
+    }
+    await user.save();
+    return {
+      status: 400,
+      body: {
+        error: user.otpAttempts >= MAX_OTP_ATTEMPTS ? "Too many incorrect codes. Log in again to get a new one." : "That code is not right, or it has expired.",
+        code: "DEVICE_CODE_INVALID",
+      },
+    };
+  }
+  // Send a code, but not again if one went out in the last minute.
+  const recent = user.deviceCodeExpires && user.deviceCodeExpires.getTime() - Date.now() > 14 * 60 * 1000;
+  if (!recent) {
+    const otp = String(crypto.randomInt(100000, 1000000));
+    user.deviceCode = hashValue(otp);
+    user.deviceCodeExpires = tokenExpiry(15);
+    user.otpAttempts = 0;
+    await user.save();
+    try {
+      const sent = await sendEmail({
+        to: user.email,
+        subject: "Your School of Events Africa login code",
+        html: newDeviceEmailTemplate({ name: user.name, otp, device: label }),
+      });
+      if (sent?.skipped) console.warn(`New-device code for ${user.email}: ${otp}`);
+    } catch (err) {
+      if (process.env.NODE_ENV !== "production") console.warn(`New-device code for ${user.email}: ${otp}`);
+      else {
+        user.deviceCodeExpires = null; // let the next attempt try to send again
+        await user.save();
+        console.log(JSON.stringify({ scope: "auth", event: "device_code_email_failed", message: err.message }));
+        return {
+          status: 503,
+          body: { error: "We could not email your login code just now. Please try again in a few minutes, or contact us on WhatsApp: 0903 948 3245." },
+        };
+      }
+    }
+  }
+  return {
+    status: 403,
+    body: {
+      error: "This is a new device. We have emailed you a 6-digit code to confirm it is you.",
+      code: "DEVICE_CODE_REQUIRED",
+    },
+  };
+}
+
 // Public user registration
 router.post("/register", emailLimiter, async (req, res, next) => {
   try {
@@ -217,6 +322,8 @@ router.post("/verify-email", otpLimiter, async (req, res, next) => {
     user.emailVerificationExpires = null;
     user.otpAttempts = 0;
     await user.save();
+    // The device they verified on is trusted: no second code at their first login.
+    await trustDevice(user, deviceHashOf(req.body.deviceId), deviceLabel(req.headers["user-agent"]));
 
     res.json({ message: "Email verified. You can now log in." });
   } catch (err) {
@@ -407,6 +514,9 @@ router.post("/login", loginLimiter, async (req, res, next) => {
         code: "EMAIL_NOT_VERIFIED",
       });
 
+    const blocked = await deviceCheck(user, req);
+    if (blocked) return res.status(blocked.status).json(blocked.body);
+
     res.json({ token: signToken(user), user: await userPayload(user) });
   } catch (err) {
     next(err);
@@ -467,6 +577,8 @@ router.post("/reset-password", otpLimiter, async (req, res, next) => {
     user.passwordResetOtpExpires = null;
     user.otpAttempts = 0;
     await user.save();
+    // A reset proves they own the email, so this device is trusted.
+    await trustDevice(user, deviceHashOf(req.body.deviceId), deviceLabel(req.headers["user-agent"]));
 
     res.json({ message: "Password reset successful. You can now log in." });
   } catch (err) {

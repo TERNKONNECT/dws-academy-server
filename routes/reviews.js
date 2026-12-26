@@ -3,6 +3,7 @@ import Review from "../models/Review.js";
 import Enrollment from "../models/Enrollment.js";
 import User from "../models/User.js";
 import Course from "../models/Course.js";
+import CourseFeedback from "../models/CourseFeedback.js";
 import { protect, adminOnly } from "../middleware/auth.js";
 
 const router = express.Router();
@@ -47,21 +48,47 @@ router.post("/:courseId", protect, async (req, res, next) => {
   }
 });
 
-// GET /api/reviews/:courseId — get all reviews for a course (public)
+/** "Amaka Johnson" → "Amaka J." */
+export const publicName = (name = "") => {
+  const parts = String(name).trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "Learner";
+  return parts.length === 1 ? parts[0] : `${parts[0]} ${parts[parts.length - 1][0].toUpperCase()}.`;
+};
+
+// GET /api/reviews/:courseId — every review for a course (public): the older
+// reviews plus the review learners give before their certificate (unless hidden).
 router.get("/:courseId", async (req, res, next) => {
   try {
-    const reviews = await Review.findAll({
-      where: { courseId: req.params.courseId },
-      include: [{ model: User, attributes: ["id", "name", "avatar"] }],
-      order: [["createdAt", "DESC"]],
+    const { courseId } = req.params;
+    const [older, feedback] = await Promise.all([
+      Review.findAll({
+        where: { courseId },
+        include: [{ model: User, attributes: ["id", "name", "avatar"] }],
+        order: [["createdAt", "DESC"]],
+      }),
+      CourseFeedback.findAll({ where: { courseId, hidden: false }, order: [["createdAt", "DESC"]] }),
+    ]);
+    const users = feedback.length
+      ? await User.findAll({ where: { id: [...new Set(feedback.map((f) => f.userId))] }, attributes: ["id", "name", "avatar"] })
+      : [];
+    const fromFeedback = feedback.map((f) => {
+      const u = users.find((x) => x.id === f.userId);
+      return {
+        id: f.id,
+        rating: f.rating,
+        comment: f.mostUseful,
+        createdAt: f.createdAt,
+        User: { id: f.userId, name: publicName(u?.name), avatar: u?.avatar || null },
+      };
     });
+    // One review per learner: the newer one wins.
+    const reviewed = new Set(feedback.map((f) => f.userId));
+    const reviews = [...fromFeedback, ...older.filter((r) => !reviewed.has(r.userId)).map((r) => r.toJSON())].sort(
+      (a, b) => new Date(b.createdAt) - new Date(a.createdAt),
+    );
 
     const avgRating =
-      reviews.length > 0
-        ? Math.round(
-            (reviews.reduce((a, r) => a + r.rating, 0) / reviews.length) * 10,
-          ) / 10
-        : 0;
+      reviews.length > 0 ? Math.round((reviews.reduce((a, r) => a + r.rating, 0) / reviews.length) * 10) / 10 : 0;
 
     res.json({ avgRating, totalReviews: reviews.length, reviews });
   } catch (err) {

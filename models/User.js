@@ -26,6 +26,9 @@ const User = sequelize.define(
     // code issued, and on success. Unlike IP rate limiting this survives horizontal
     // scaling, so a six-digit code can't be walked through from many addresses.
     otpAttempts: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+    // A code emailed when someone logs in from a new phone or computer (hashed).
+    deviceCode: { type: DataTypes.STRING, allowNull: true },
+    deviceCodeExpires: { type: DataTypes.DATE, allowNull: true },
     adminInviteToken: { type: DataTypes.STRING, allowNull: true },
     adminInviteExpires: { type: DataTypes.DATE, allowNull: true },
     passwordSetupRequired: { type: DataTypes.BOOLEAN, defaultValue: false },

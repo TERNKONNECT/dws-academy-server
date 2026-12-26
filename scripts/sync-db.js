@@ -24,8 +24,10 @@ import "../models/PartnerEnquiry.js";
 import "../models/WebinarRegistration.js";
 import "../models/Coupon.js";
 import "../models/SponsorOrder.js";
+import "../models/TrustedDevice.js";
 import { ensureProgrammes } from "../services/programmes.js";
 import { ensureModuleQuizzes } from "../services/quizBank.js";
+import { removeUnpaidFoundations } from "../services/foundationsCleanup.js";
 
 // Make sure associations are set up before syncing
 setupCourseAssociations(User);
@@ -44,6 +46,13 @@ async function runSync() {
       if (added.length) console.log(`Added module quizzes: ${added.join(", ")}`);
     } catch (err) {
       console.error("Could not add module quizzes:", err?.message);
+    }
+    // One-off (Esther, 26 Dec 2026): remove Foundations learners who did not pay.
+    // Runs once; a problem here must not stop the deploy.
+    try {
+      console.log("Foundations clean-up:", JSON.stringify(await removeUnpaidFoundations()));
+    } catch (err) {
+      console.error("Foundations clean-up failed:", err?.message);
     }
     console.log("Database schema synced successfully via CI/CD!");
     process.exit(0);

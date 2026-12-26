@@ -218,6 +218,29 @@ export function verificationEmailTemplate({ name, otp }) {
   });
 }
 
+export function newDeviceEmailTemplate({ name, otp, device }) {
+  const safeName = escapeHtml(name);
+  const safeOtp = escapeHtml(otp);
+  const safeDevice = escapeHtml(device || "a new device");
+
+  return emailLayout({
+    preview: "Use this code to finish logging in to School of Events Africa on a new device.",
+    eyebrow: "New device",
+    title: "Confirm it is you",
+    body: `
+      <p style="margin:0 0 16px;">Hello ${safeName},</p>
+      <p style="margin:0 0 16px;">Someone, hopefully you, just entered your password on ${safeDevice}. Enter the code below to finish logging in. You will only need to do this once on that device.</p>
+      <p style="margin:0;">This code expires in 15 minutes.</p>
+    `,
+    secondary: `
+      <p style="margin:0 0 8px;font-size:13px;font-weight:700;color:#71717a;text-transform:uppercase;letter-spacing:0.08em;">Your login code</p>
+      <p style="margin:0;font-size:34px;line-height:1.2;font-weight:800;letter-spacing:8px;color:#111111;">${safeOtp}</p>
+    `,
+    footerNote:
+      "If this was not you, do not share this code. Change your password straight away from the Forgot password link on the login page.",
+  });
+}
+
 export function passwordResetEmailTemplate({ name, otp }) {
   const safeName = escapeHtml(name);
   const safeOtp = escapeHtml(otp);

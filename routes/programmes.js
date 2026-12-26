@@ -32,7 +32,8 @@ import {
   updateAccessSettings,
   editProgrammeEnrolment,
 } from "../services/programmes.js";
-import { runDailyJob } from "../services/dailyJob.js";
+import { runDailyJob, sendCourseReminders, remindersSentToday, COURSE_REMINDERS_PER_DAY } from "../services/dailyJob.js";
+import { syncMarketingContacts } from "../services/marketingContacts.js";
 import { ensureModuleQuizzes } from "../services/quizBank.js";
 import * as notify from "../services/notifications.js";
 import { addMonths } from "../services/programmes.js";
@@ -604,6 +605,41 @@ export function dailyJobKey() {
     .update(`${process.env.JWT_SECRET || ""}:soea-daily-job`)
     .digest("hex");
 }
+
+const cronAllowed = (req) => {
+  const given = String(req.headers["x-daily-job-key"] || "");
+  const expected = dailyJobKey();
+  return (
+    Boolean(process.env.JWT_SECRET) &&
+    given.length === expected.length &&
+    crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected))
+  );
+};
+
+// POST /api/programmes/cron/reminders — one small round of course reminders
+// (review / finish). The daily workflow calls it until it returns sent: 0.
+router.post("/cron/reminders", async (req, res, next) => {
+  try {
+    if (!cronAllowed(req)) return res.status(401).json({ error: "Not allowed" });
+    const room = COURSE_REMINDERS_PER_DAY - (await remindersSentToday(new Date()));
+    if (room <= 0) return res.json({ sent: 0, review: 0, finish: 0, reason: "daily limit reached" });
+    const counts = await sendCourseReminders(new Date(), Math.min(10, room));
+    res.json({ sent: counts.review + counts.finish, ...counts });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/programmes/cron/contacts — copies up to 25 learners into the Resend
+// marketing list. The daily workflow calls it until it returns added: 0.
+router.post("/cron/contacts", async (req, res, next) => {
+  try {
+    if (!cronAllowed(req)) return res.status(401).json({ error: "Not allowed" });
+    res.json({ added: await syncMarketingContacts({ limit: 25 }) });
+  } catch (err) {
+    next(err);
+  }
+});
 
 // POST /api/programmes/cron/daily — called once a day by .github/workflows/daily-job.yml
 router.post("/cron/daily", async (req, res, next) => {

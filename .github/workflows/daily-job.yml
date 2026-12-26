@@ -21,3 +21,33 @@ jobs:
           KEY=$(printf '%s' "${JWT_SECRET}:soea-daily-job" | sha256sum | cut -d' ' -f1)
           curl --fail-with-body -sS -X POST "$API_URL/api/programmes/cron/daily" \
             -H "x-daily-job-key: $KEY" -H "Content-Type: application/json"
+
+      # Course reminders (review / finish), in rounds of 10, at most 40 a day.
+      - name: Send course reminders
+        continue-on-error: true
+        env:
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          API_URL: https://pi45u91rcg.execute-api.eu-north-1.amazonaws.com
+        run: |
+          KEY=$(printf '%s' "${JWT_SECRET}:soea-daily-job" | sha256sum | cut -d' ' -f1)
+          for round in 1 2 3 4 5; do
+            OUT=$(curl --fail-with-body -sS -X POST "$API_URL/api/programmes/cron/reminders" \
+              -H "x-daily-job-key: $KEY" -H "Content-Type: application/json")
+            echo "$OUT"
+            echo "$OUT" | grep -q '"sent":0' && break
+          done
+
+      # Copies learners into the Resend marketing list (only once RESEND_SEGMENT_ID is set).
+      - name: Update the marketing contact list
+        continue-on-error: true
+        env:
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          API_URL: https://pi45u91rcg.execute-api.eu-north-1.amazonaws.com
+        run: |
+          KEY=$(printf '%s' "${JWT_SECRET}:soea-daily-job" | sha256sum | cut -d' ' -f1)
+          for round in $(seq 1 40); do
+            OUT=$(curl --fail-with-body -sS -X POST "$API_URL/api/programmes/cron/contacts" \
+              -H "x-daily-job-key: $KEY" -H "Content-Type: application/json")
+            echo "$OUT"
+            echo "$OUT" | grep -q '"added":0' && break
+          done

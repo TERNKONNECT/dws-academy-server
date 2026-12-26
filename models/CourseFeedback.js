@@ -18,6 +18,8 @@ const CourseFeedback = sequelize.define(
     /** "yes", "maybe" or "not_yet": ready to continue with the other courses? */
     readyForMore: { type: DataTypes.STRING, allowNull: false },
     comments: { type: DataTypes.TEXT, allowNull: false, defaultValue: "" },
+    // Shown on the course page (rating, "most useful" answer, first name and initial) unless the team hides it.
+    hidden: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   },
   {
     tableName: "course_feedback",
