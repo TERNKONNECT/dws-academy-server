@@ -25,7 +25,7 @@ export async function programmeProgress(userIds) {
   if (!ids.length) return out;
 
   const courses = await Course.findAll({
-    where: { status: "published", programmeModule: { [Op.between]: [1, MODULE_COUNT] } },
+    where: { status: "published", programmeModule: { [Op.between]: [1, MODULE_COUNT] }, pricingType: { [Op.ne]: "free" } },
     attributes: ["id"],
   });
   const courseIds = courses.map((c) => c.id);
@@ -90,7 +90,7 @@ export async function programmeProgress(userIds) {
 export async function finishedModules(userId) {
   const done = await Enrollment.findAll({
     where: { userId, isCompleted: true },
-    include: [{ model: Course, attributes: ["programmeModule"], where: { programmeModule: { [Op.between]: [1, MODULE_COUNT] } } }],
+    include: [{ model: Course, attributes: ["programmeModule"], where: { programmeModule: { [Op.between]: [1, MODULE_COUNT] }, pricingType: { [Op.ne]: "free" } } }],
   });
   return [...new Set(done.map((e) => e.Course.programmeModule))].sort((a, b) => a - b);
 }
@@ -103,7 +103,7 @@ export async function programmeCertificateStatus(userId, pe, programme) {
   const done = await Enrollment.findAll({
     where: { userId, isCompleted: true },
     attributes: ["courseId"],
-    include: [{ model: Course, attributes: ["title", "programmeModule"], where: { programmeModule: { [Op.between]: [1, MODULE_COUNT] } } }],
+    include: [{ model: Course, attributes: ["title", "programmeModule"], where: { programmeModule: { [Op.between]: [1, MODULE_COUNT] }, pricingType: { [Op.ne]: "free" } } }],
   });
   const reviewed = new Set(
     (await CourseFeedback.findAll({ where: { userId, courseId: done.map((e) => e.courseId) }, attributes: ["courseId"] })).map((f) => f.courseId),

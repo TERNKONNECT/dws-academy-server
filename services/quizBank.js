@@ -223,7 +223,7 @@ export async function ensureModuleQuizzes() {
   const added = [];
   for (const entry of QUIZ_BANK) {
     const course =
-      (await Course.findOne({ where: { programmeModule: entry.module }, order: [["createdAt", "ASC"]] })) ||
+      (await Course.findOne({ where: { programmeModule: entry.module, pricingType: { [Op.ne]: "free" } }, order: [["createdAt", "ASC"]] })) ||
       (await Course.findOne({
         where: { title: { [Op.iRegexp]: entry.match.source } },
         order: [["createdAt", "ASC"]],

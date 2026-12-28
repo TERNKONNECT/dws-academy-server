@@ -219,6 +219,17 @@ export function isOverdueForPause(pe, now = new Date()) {
  * or unlocks them to match the programme's status. Returns the courses that were
  * newly opened.
  */
+/** One-off on deploy: open every free-course enrolment that a programme pause had locked. */
+export async function unlockFreeCourses() {
+  const free = await Course.findAll({ where: { pricingType: "free" }, attributes: ["id"] });
+  if (!free.length) return 0;
+  const [count] = await Enrollment.update(
+    { accessPaused: false },
+    { where: { courseId: free.map((c) => c.id), accessPaused: true } },
+  );
+  return count;
+}
+
 export async function syncProgrammeAccess(pe, programme, { transaction, prune = false } = {}) {
   const modules = new Set(unlockedModules(programme, pe));
   // Remember what is open, so a module never closes again (see modulesOpened).
@@ -227,8 +238,10 @@ export async function syncProgrammeAccess(pe, programme, { transaction, prune = 
     pe.modulesOpened = remembered;
     if (typeof pe.save === "function" && pe.id) await pe.save({ transaction });
   }
+  // Free courses (the free class) are never part of the programme, even if one is
+  // tagged with a module number by mistake.
   const courses = await Course.findAll({
-    where: { programmeModule: { [Op.between]: [1, MODULE_COUNT] } },
+    where: { programmeModule: { [Op.between]: [1, MODULE_COUNT] }, pricingType: { [Op.ne]: "free" } },
     order: [["programmeModule", "ASC"], ["createdAt", "ASC"]],
     transaction,
   });
@@ -268,9 +281,22 @@ export async function syncProgrammeAccess(pe, programme, { transaction, prune = 
   }
 
   const locked = pe.status === "paused" || pe.status === "cancelled";
+  const programmeCourseIds = courses.map((c) => c.id);
   await Enrollment.update(
     { accessPaused: locked },
-    { where: { programmeEnrollmentId: pe.id }, transaction },
+    { where: { programmeEnrollmentId: pe.id, courseId: programmeCourseIds }, transaction },
+  );
+  // Anything else linked to the programme (a free course tagged by mistake) stays open.
+  await Enrollment.update(
+    { accessPaused: false },
+    {
+      where: {
+        programmeEnrollmentId: pe.id,
+        accessPaused: true,
+        ...(programmeCourseIds.length ? { courseId: { [Op.notIn]: programmeCourseIds } } : {}),
+      },
+      transaction,
+    },
   );
 
   return opened;
@@ -608,7 +634,7 @@ export function nextModuleByAmount(programme, pe, open = new Set(unlockedModules
 /** Everything the learner dashboard and the emails show about one enrolment. */
 export async function programmeSummary(pe, programme) {
   const courses = await Course.findAll({
-    where: { programmeModule: { [Op.between]: [1, MODULE_COUNT] } },
+    where: { programmeModule: { [Op.between]: [1, MODULE_COUNT] }, pricingType: { [Op.ne]: "free" } },
     attributes: ["id", "title", "programmeModule", "thumbnail", "status"],
     order: [["programmeModule", "ASC"], ["createdAt", "ASC"]],
   });

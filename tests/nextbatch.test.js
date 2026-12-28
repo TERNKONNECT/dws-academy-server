@@ -36,7 +36,7 @@ before(async () => {
   adminToken = signTokenFor(admin);
   // Five published programme courses with one lesson each.
   for (let m = 1; m <= 5; m += 1) {
-    const course = await createCourse({ title: `Module ${m}`, programmeModule: m, createdBy: admin.id });
+    const course = await createCourse({ title: `Module ${m}`, programmeModule: m, pricingType: "paid", price: 30000, createdBy: admin.id });
     programmeCourses.push(course);
     lessons.push(await createLesson(await createModule(course)));
   }
@@ -160,7 +160,7 @@ describe("Whole-programme certificate", () => {
       .send({ name: learner.name, email: learner.email, programmeSlug: "professional-year", complimentary: true });
     const pe = await ProgrammeEnrollment.findOne({ where: { userId: learner.id } });
     const courses = [...programmeCourses];
-    for (let m = 6; m <= 11; m += 1) courses.push(await createCourse({ title: `Module ${m}`, programmeModule: m, createdBy: admin.id }));
+    for (let m = 6; m <= 11; m += 1) courses.push(await createCourse({ title: `Module ${m}`, programmeModule: m, pricingType: "paid", price: 30000, createdBy: admin.id }));
     for (const c of courses) {
       const [e] = await Enrollment.findOrCreate({ where: { userId: learner.id, courseId: c.id } });
       await e.update({ isCompleted: true, progress: 100 });
