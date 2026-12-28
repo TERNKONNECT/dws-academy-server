@@ -63,7 +63,7 @@ before(async () => {
   admin = await createUser({ role: "super-admin" });
   adminToken = signTokenFor(admin);
   for (let n = 1; n <= 11; n += 1) {
-    const course = await createCourse({ title: `Module ${n} course`, programmeModule: n, createdBy: admin.id });
+    const course = await createCourse({ title: `Module ${n} course`, programmeModule: n, pricingType: "paid", price: 30000, createdBy: admin.id });
     const mod = await createModule(course);
     await createLesson(mod);
     courses.push(course);

@@ -27,7 +27,7 @@ import "../models/SponsorOrder.js";
 import "../models/TrustedDevice.js";
 // Newsletter and course-finder sign-ups (name and source added 28 December 2026).
 import "../models/Subscriber.js";
-import { ensureProgrammes } from "../services/programmes.js";
+import { ensureProgrammes, unlockFreeCourses } from "../services/programmes.js";
 import { ensureModuleQuizzes } from "../services/quizBank.js";
 import { removeUnpaidFoundations } from "../services/foundationsCleanup.js";
 
@@ -45,6 +45,13 @@ async function runSync() {
       if (named) console.log(`Gave ${named} courses a readable link`);
     } catch (err) {
       console.error("Could not add course links:", err?.message);
+    }
+    // Free courses are never locked by a programme pause (28 December 2026).
+    try {
+      const reopened = await unlockFreeCourses();
+      if (reopened) console.log(`Reopened ${reopened} free-course enrolments`);
+    } catch (err) {
+      console.error("Could not reopen free courses:", err?.message);
     }
     // The two hybrid programmes and their Paystack links (services/programmes.js).
     await ensureProgrammes();

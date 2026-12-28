@@ -40,7 +40,7 @@ before(async () => {
   admin = await createUser({ role: "super-admin" });
   adminToken = signTokenFor(admin);
   for (let m = 1; m <= 11; m += 1) {
-    courses[m] = await createCourse({ title: `Module ${m}`, programmeModule: m, createdBy: admin.id });
+    courses[m] = await createCourse({ title: `Module ${m}`, programmeModule: m, pricingType: "paid", price: 30000, createdBy: admin.id });
   }
 });
 
@@ -242,5 +242,61 @@ describe("Readable course links", () => {
     assert.ok((await ensureCourseSlugs()) >= 1);
     await c.reload();
     assert.equal(c.slug, "event-design");
+  });
+});
+
+describe("Free class is never locked by the programme", () => {
+  it("keeps a free course open for a paused programme learner, even if it is tagged as a module", async () => {
+    const { createModule, createLesson } = await import("./helpers/factories.js");
+    const { syncProgrammeAccess, unlockFreeCourses, pauseEnrolment } = await import("../services/programmes.js");
+    const free = await createCourse({ title: "The Eventpreneur Free Class", pricingType: "free", programmeModule: 5, createdBy: admin.id });
+    const lesson = await createLesson(await createModule(free));
+    const res = await request(app)
+      .post("/api/programmes/admin/learners")
+      .set(auth(adminToken))
+      .send({ name: "Paused Learner", email: "paused.learner@example.com", programmeSlug: "hybrid-3-month", amountPaid: 175000 });
+    const pe = await ProgrammeEnrollment.findByPk(res.body.id, { include: [Programme] });
+    // The free class is not pulled into the programme.
+    assert.equal(await Enrollment.count({ where: { userId: pe.userId, courseId: free.id } }), 0);
+    // The learner joined the free class themselves, and an old link to the programme exists.
+    const own = await Enrollment.create({ userId: pe.userId, courseId: free.id, programmeEnrollmentId: pe.id, accessPaused: true });
+    await pauseEnrolment(pe, pe.Programme);
+    await own.reload();
+    assert.equal(own.accessPaused, false, "pausing the programme leaves the free class open");
+    await own.update({ accessPaused: true });
+    assert.ok((await unlockFreeCourses()) >= 1);
+    await own.update({ accessPaused: true });
+    const token = signTokenFor({ id: pe.userId, role: "user" });
+    const page = await request(app).get(`/api/courses/${free.id}`).set(auth(token));
+    assert.equal(page.body.hasAccess, true);
+    assert.equal(page.body.modules[0].lessons[0].videoUrl, "https://example.com/video.mp4");
+    // Paid programme modules are still locked while paused.
+    const paidOpen = await Enrollment.findOne({ where: { userId: pe.userId, courseId: courses[1].id } });
+    assert.equal(paidOpen.accessPaused, true);
+    // My Programme does not list the free class as Module 5.
+    const my = await request(app).get("/api/programmes/my").set(auth(token));
+    assert.ok(!my.body.enrolments[0].modules.some((m) => m.courseId === free.id));
+    void lesson; void syncProgrammeAccess;
+  });
+
+  it("emails the team when a learner reports a lesson problem, once a day for automatic reports", async () => {
+    const { createModule, createLesson } = await import("./helpers/factories.js");
+    const course = await createCourse({ title: "Video Course", createdBy: admin.id });
+    const lesson = await createLesson(await createModule(course), { videoUrl: "" });
+    const learner = await createUser({ email: "reporter@example.com" });
+    const token = signTokenFor(learner);
+    sent.length = 0;
+    const first = await request(app).post("/api/feedback/lesson-problem").set(auth(token)).send({ lessonId: lesson.id, automatic: true });
+    assert.equal(first.status, 201);
+    const again = await request(app).post("/api/feedback/lesson-problem").set(auth(token)).send({ lessonId: lesson.id, automatic: true });
+    assert.equal(again.body.message, "Already reported");
+    const written = await request(app).post("/api/feedback/lesson-problem").set(auth(token)).send({ lessonId: lesson.id, message: "The video area is blank on my phone." });
+    assert.equal(written.status, 201);
+    const notes = sent.filter((m) => /Lesson video not showing|reported a problem/.test(m.subject));
+    assert.equal(notes.length, 2);
+    assert.match(notes[1].html, /The video area is blank on my phone/);
+    assert.match(notes[0].html, /Lesson has a video/);
+    const anon = await request(app).post("/api/feedback/lesson-problem").send({ lessonId: lesson.id });
+    assert.equal(anon.status, 401);
   });
 });

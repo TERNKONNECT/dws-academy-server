@@ -19,6 +19,9 @@ export async function canAccessCourseContent(req, course) {
     where: { userId: req.user.id, courseId: course.id },
   });
   if (!enrollment) return false;
+  // A free course is never locked by programme payments (Esther, 28 December 2026:
+  // the free class was tagged as Module 5 by mistake and paused learners lost it).
+  if (course.pricingType === "free") return true;
   // A programme learner with an overdue instalment keeps the modules they have
   // finished; the rest are locked until they pay (services/programmes.js).
   return !enrollment.accessPaused || enrollment.isCompleted;
