@@ -18,6 +18,8 @@ import {
   getFileUrl,
 } from "../config/storage.js";
 import Faculty from "../models/Faculty.js";
+import { slugify, UUID_RE } from "../utils/slug.js";
+import { uniqueCourseSlug } from "../models/Course.js";
 
 const router = express.Router();
 const requireCourseOwnership = courseOwnershipGate("id");
@@ -40,7 +42,6 @@ const WRITABLE_COURSE_FIELDS = [
   "facultyId",
 ];
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The course's facilitator for the course page, or null (none chosen, or hidden). */
 async function facilitatorFor(course) {
@@ -146,7 +147,11 @@ router.get("/", optionalAuth, async (req, res, next) => {
 // GET single course with full structure
 router.get("/:id", optionalAuth, async (req, res, next) => {
   try {
-    const course = await Course.findByPk(req.params.id);
+    // Either the coded id or the readable link name ("the-eventpreneur-free-class").
+    const key = String(req.params.id || "");
+    const course = UUID_RE.test(key)
+      ? await Course.findByPk(key)
+      : await Course.findOne({ where: { slug: key.toLowerCase() } });
     if (!course) return res.status(404).json({ error: "Course not found" });
 
     // Drafts are only visible to staff and the instructor who owns them.
@@ -159,7 +164,7 @@ router.get("/:id", optionalAuth, async (req, res, next) => {
     const canAccessContent = await canAccessCourseContent(req, course);
 
     const modules = await Module.findAll({
-      where: { courseId: req.params.id },
+      where: { courseId: course.id },
       order: [["order", "ASC"]],
     });
 
@@ -322,8 +327,21 @@ router.put("/:id", protect, requireCourseOwnership, async (req, res, next) => {
       return res.status(400).json({ error: "Paid courses need a price" });
     }
 
+    // The readable link name can be edited in the admin; it must be unique.
+    let slug;
+    if (typeof req.body.slug === "string" && req.body.slug.trim()) {
+      slug = slugify(req.body.slug);
+      if (slug !== course.slug) {
+        const free = await uniqueCourseSlug(slug, course.id);
+        if (free !== slug) {
+          return res.status(409).json({ error: `Another course already uses the link "${slug}". Try "${free}".` });
+        }
+      }
+    }
+
     await course.update({
       ...pickCourseFields(req.body),
+      ...(slug ? { slug } : {}),
       pricingType: nextPricingType,
       price: nextPrice,
       currency: req.body.currency || course.currency || "NGN",

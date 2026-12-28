@@ -466,7 +466,7 @@ export async function finishCheckout({ user, course }) {
       ${p(`Hi ${firstName(user)}, you started enrolling in <strong>${escapeHtml(course.title)}</strong> but the payment was not completed.`)}
       ${p("If something went wrong at checkout, you can try again in a minute. If you would like help, just reply to this email.")}
     `,
-    action: { href: appUrl(`/courses/${course.id}`), label: "Finish enrolling" },
+    action: { href: appUrl(`/courses/${course.slug || course.id}`), label: "Finish enrolling" },
     signoff: "Here to help,",
   });
   return safeSend({
@@ -593,11 +593,18 @@ export async function partnerEnquiryReceived({ enquiry }) {
   return safeSend({ to: enquiry.email, subject: "We have received your partnership enquiry", html, kind: "partner_enquiry" });
 }
 
+/** "7:00 pm" → "7:00 pm WAT (UTC+1)", so people in other countries know the time zone. */
+export function withTimeZone(time) {
+  const t = String(time || "").trim();
+  if (!t || /\b(WAT|GMT|UTC|BST|EST|EDT|PST|CET|CAT|EAT|Lagos)\b/i.test(t)) return t;
+  return `${t} WAT (UTC+1, Lagos time)`;
+}
+
 function webinarRows(details) {
   return table([
     ["Webinar", details.title],
     ["Date", details.date || "To be announced"],
-    ...(details.time ? [["Time", details.time]] : []),
+    ...(details.time ? [["Time", withTimeZone(details.time)]] : []),
     ...(details.host ? [["Host", details.host]] : []),
     ["Where", "Online. The joining link comes by email before the webinar."],
   ]);

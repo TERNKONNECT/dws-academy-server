@@ -2,7 +2,7 @@ import "dotenv/config";
 import { connectDB } from "../config/db.js";
 import sequelize from "../config/db.js";
 import User from "../models/User.js";
-import { setupCourseAssociations } from "../models/Course.js";
+import { setupCourseAssociations, ensureCourseSlugs } from "../models/Course.js";
 import "../models/Module.js";
 import "../models/Lesson.js";
 import "../models/Quiz.js";
@@ -39,6 +39,13 @@ async function runSync() {
     console.log("Starting database sync...");
     await connectDB();
     await sequelize.sync({ alter: true });
+    // Readable course links for courses made before 28 December 2026.
+    try {
+      const named = await ensureCourseSlugs();
+      if (named) console.log(`Gave ${named} courses a readable link`);
+    } catch (err) {
+      console.error("Could not add course links:", err?.message);
+    }
     // The two hybrid programmes and their Paystack links (services/programmes.js).
     await ensureProgrammes();
     // End-of-module quizzes for the 11 programme modules (never replaces a quiz

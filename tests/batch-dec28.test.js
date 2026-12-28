@@ -212,3 +212,35 @@ describe("Course finder", () => {
     assert.equal(bad.status, 400);
   });
 });
+
+describe("Readable course links", () => {
+  it("gives each course a link name from its title and finds it by that name or the old id", async () => {
+    const { ensureCourseSlugs } = await import("../models/Course.js");
+    const c = await createCourse({ title: "Event Design & Guest Experience", createdBy: admin.id });
+    assert.equal(c.slug, "event-design-and-guest-experience");
+    const twin = await createCourse({ title: "Event Design & Guest Experience", createdBy: admin.id });
+    assert.equal(twin.slug, "event-design-and-guest-experience-2");
+    const bySlug = await request(app).get("/api/courses/event-design-and-guest-experience");
+    assert.equal(bySlug.status, 200);
+    assert.equal(bySlug.body.id, c.id);
+    assert.equal(bySlug.body.slug, "event-design-and-guest-experience");
+    const byId = await request(app).get(`/api/courses/${c.id}`);
+    assert.equal(byId.body.slug, "event-design-and-guest-experience");
+    assert.equal((await request(app).get("/api/courses/no-such-course")).status, 404);
+    // Renaming keeps the link; the team can change it, but not to one in use.
+    await request(app).put(`/api/courses/${c.id}`).set(auth(adminToken)).send({ title: "Event Design" });
+    await c.reload();
+    assert.equal(c.slug, "event-design-and-guest-experience");
+    const clash = await request(app).put(`/api/courses/${c.id}`).set(auth(adminToken)).send({ slug: "Event Design & Guest Experience 2" });
+    assert.equal(clash.status, 409);
+    const ok = await request(app).put(`/api/courses/${c.id}`).set(auth(adminToken)).send({ slug: "Event Design Class" });
+    assert.equal(ok.status, 200);
+    await c.reload();
+    assert.equal(c.slug, "event-design-class");
+    // Older courses without one get it on deploy.
+    await c.update({ slug: null });
+    assert.ok((await ensureCourseSlugs()) >= 1);
+    await c.reload();
+    assert.equal(c.slug, "event-design");
+  });
+});
