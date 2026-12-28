@@ -250,6 +250,7 @@ function learnerRow(pe) {
     source: pe.source,
     instalmentsGranted: pe.instalmentsGranted,
     manualBilling: pe.manualBilling,
+    unlockMode: pe.unlockMode === "amount" ? "amount" : "sets",
     complimentary: pe.source === "complimentary",
     book: parseBook(pe.bookDelivery),
     bookSentAt: pe.bookDeliveryAt,
@@ -394,6 +395,7 @@ router.post("/admin/learners", protect, strictAdminOnly, async (req, res, next) 
       sendWelcome,
       instalmentsGranted,
       manualBilling,
+      unlockMode,
       complimentary,
     } = req.body || {};
     if (!name || !email) {
@@ -412,6 +414,7 @@ router.post("/admin/learners", protect, strictAdminOnly, async (req, res, next) 
       sendWelcome: sendWelcome !== false,
       instalmentsGranted,
       manualBilling,
+      unlockMode,
       complimentary: complimentary === true,
     });
     res.status(201).json({
@@ -504,7 +507,7 @@ router.post("/admin/learners/:id/resend-welcome", protect, strictAdminOnly, asyn
   }
 });
 
-// PATCH /api/programmes/admin/learners/:id/access — { instalmentsGranted, manualBilling }
+// PATCH /api/programmes/admin/learners/:id/access — { instalmentsGranted, manualBilling, unlockMode }
 router.patch("/admin/learners/:id/access", protect, strictAdminOnly, async (req, res, next) => {
   try {
     const pe = await loadForAdmin(req.params.id);
@@ -512,6 +515,7 @@ router.patch("/admin/learners/:id/access", protect, strictAdminOnly, async (req,
     const opened = await updateAccessSettings(pe, pe.Programme, {
       instalmentsGranted: req.body?.instalmentsGranted,
       manualBilling: req.body?.manualBilling,
+      unlockMode: req.body?.unlockMode,
     });
     res.json({ message: "Access updated", opened: opened.length, status: pe.status });
   } catch (err) {

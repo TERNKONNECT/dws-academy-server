@@ -53,6 +53,14 @@ const ProgrammeEnrollment = sequelize.define(
     // True when the team manages this learner's payments: no due dates, reminders
     // or automatic pausing.
     manualBilling: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+    // How modules open (Esther, 28 December 2026): "sets" opens the programme's
+    // instalment sets; "amount" opens one module for every price ÷ 11 paid, in order,
+    // skipping modules still coming soon. "amount" is only for learners the team
+    // manages (manualBilling).
+    unlockMode: { type: DataTypes.STRING, allowNull: false, defaultValue: "sets" },
+    // Module numbers this learner has ever had open, so a module never closes again
+    // when the coming-soon list changes. Cleared only when the team corrects a total.
+    modulesOpened: { type: DataTypes.JSON, allowNull: false, defaultValue: [] },
     // Delivery details for the free book (12-month learners), as JSON text.
     bookDelivery: { type: DataTypes.TEXT, allowNull: false, defaultValue: "" },
     bookDeliveryAt: { type: DataTypes.DATE, allowNull: true },

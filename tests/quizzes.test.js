@@ -59,6 +59,11 @@ describe("Quiz: fetching and submitting", () => {
     assert.equal(res.body.totalQuestions, 2);
     assert.equal(res.body.percentage, 100);
     assert.equal(res.body.passed, true);
+    // The result screen uses this review, not a score worked out in the browser.
+    assert.deepEqual(
+      res.body.review.map((r) => [r.questionId, r.isCorrect, r.correctAnswer]),
+      [["q1", true, 1], ["q2", true, 1]],
+    );
   });
 
   it("grades a failing submission (below 80%) as not passed and does not complete the course", async () => {
@@ -72,6 +77,9 @@ describe("Quiz: fetching and submitting", () => {
     assert.equal(res.body.score, 1);
     assert.equal(res.body.percentage, 50);
     assert.equal(res.body.passed, false);
+    // Right or wrong per question, but no answer key after a failed attempt.
+    assert.deepEqual(res.body.review.map((r) => r.isCorrect), [false, true]);
+    assert.ok(res.body.review.every((r) => !("correctAnswer" in r)));
 
     const progress = await request(app)
       .get(`/api/enrollments/${course.id}/progress`)

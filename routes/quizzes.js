@@ -9,6 +9,7 @@ import { requireCourseOwnership } from "../middleware/courseAccess.js";
 import {
   authorQuiz,
   gradeQuiz,
+  quizReview,
   publicQuiz,
   publicQuizOutline,
 } from "../services/quizSerializer.js";
@@ -92,6 +93,7 @@ router.post("/:quizId/submit", protect, async (req, res, next) => {
 
     const answers = req.body.answers ?? {};
     const result = gradeQuiz(authorQuiz(quiz), answers, PASS_PERCENTAGE);
+    const review = quizReview(authorQuiz(quiz), answers, result.passed);
 
     if (!access.enrollment) {
       // Staff can try a quiz to check it without persisting an attempt.
@@ -103,6 +105,7 @@ router.post("/:quizId/submit", protect, async (req, res, next) => {
             courseId: access.course.id,
           },
           ...result,
+          review,
           completedAt: new Date(),
         });
       }
@@ -130,6 +133,7 @@ router.post("/:quizId/submit", protect, async (req, res, next) => {
         courseId: access.course.id,
       },
       ...result,
+      review,
       courseCompleted: completion.isCompleted,
       completedAt: attempt.completedAt,
     });
