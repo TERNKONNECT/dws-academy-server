@@ -52,6 +52,15 @@ function moduleList(modules) {
   return `<ul style="margin:0 0 16px;padding-left:20px;">${items}</ul>`;
 }
 
+/** Learners the team manages: no due dates, just what opens next. */
+function managedRows(summary) {
+  const rows = [["Balance", naira(summary.balance)]];
+  if (summary.nextModule) {
+    rows.push(["Next module", `Module ${summary.nextModule.number} opens at ${naira(summary.nextModule.atAmount)} paid`]);
+  }
+  return rows;
+}
+
 function scheduleRows(summary) {
   return summary.schedule.map((s) => [
     `Instalment ${s.number} · ${naira(s.amount)}`,
@@ -129,11 +138,11 @@ export async function programmeWelcome({ user, programme, pe, summary, amount, a
       ${complimentary ? "" : table([
         ["Programme", programme.name],
         ["Paid so far", `${naira(summary.amountPaid)} of ${naira(programme.price)}`],
-        ...(summary.status === "paid" ? [] : scheduleRows(summary)),
+        ...(summary.status === "paid" ? [] : summary.manualBilling ? managedRows(summary) : scheduleRows(summary)),
       ])}
       ${perksBlock(programme)}
       ${open.length ? p("These modules are open for you now:") + moduleList(open) : ""}
-      ${complimentary ? "" : summary.status === "paid" ? p("You have paid in full, so every module is open.") : p("The rest unlock as each instalment comes in. If you are paying monthly by card, Paystack charges it automatically, and we will remind you a few days before.")}
+      ${complimentary ? "" : summary.status === "paid" ? p("You have paid in full, so every module is open.") : summary.manualBilling ? p("The rest open as your payments to the SOEA team come in. If you have any questions about your payments, message us on WhatsApp on 0903 948 3245.") : p("The rest unlock as each instalment comes in. If you are paying monthly by card, Paystack charges it automatically, and we will remind you a few days before.")}
       ${p("All live classes are virtual. Your live classes, mentorship sessions and Town Halls will be added to your calendar once they are scheduled.")}
     `,
     action: { href: dashboard(), label: "Go to my programme" },
@@ -157,12 +166,14 @@ export async function programmePaymentReceived({ user, programme, summary, amoun
     title: result.fullyPaid ? "You have paid in full" : "Thank you, we have received your payment",
     body: `
       ${p(`Hi ${firstName(user)}, we have received <strong>${naira(amount)}</strong> for the ${escapeHtml(programme.name)}.`)}
-      ${result.resumed ? p("Your access is back on, and everything you would done is still there.") : ""}
+      ${result.resumed ? p("Your access is back on, and everything you had done is still there.") : ""}
       ${table([
         ["Paid so far", `${naira(summary.amountPaid)} of ${naira(programme.price)}`],
         ...(result.fullyPaid
           ? [["Balance", naira(0)]]
-          : [["Next payment", `${naira(summary.nextAmountDue)} by ${date(summary.nextDueAt)}`]]),
+          : summary.manualBilling
+            ? managedRows(summary)
+            : [["Next payment", `${naira(summary.nextAmountDue)} by ${date(summary.nextDueAt)}`]]),
       ])}
       ${opened.length ? p("Newly unlocked for you:") + moduleList(opened) : ""}
       ${result.fullyPaid ? p("Every module is now open. There is nothing more to pay.") : ""}
@@ -590,6 +601,54 @@ function webinarRows(details) {
     ...(details.host ? [["Host", details.host]] : []),
     ["Where", "Online. The joining link comes by email before the webinar."],
   ]);
+}
+
+const FINDER_PLANS = {
+  "professional-year": {
+    name: "12-month Hybrid Programme",
+    line: "All 11 modules across three intakes, with live classes, practicals on real events and mentorship. ₦500,000, or 3 monthly instalments.",
+  },
+  "hybrid-3-month": {
+    name: "3-month Hybrid Programme",
+    line: "All 11 modules in one intake, with live classes and practicals on real events. ₦350,000, or 2 monthly instalments.",
+  },
+};
+const FINDER_MODULES = {
+  1: "Foundations of the Event Industry",
+  2: "Event Planning and Management",
+  3: "Event Design and Guest Experience",
+  4: "Event Operations and Production",
+  5: "The Eventpreneur: Building Your Business",
+  6: "Business Strategy and Operations",
+  7: "Finance, Pricing and Legal Compliance",
+  8: "Marketing, Sales and Client Acquisition",
+  9: "Leadership, EI and Teams",
+  10: "Technology, AI and Productivity Tools",
+  11: "Photography, Videography and Content Creation",
+};
+
+/** "Which course is right for me?": the result, by email. */
+export async function finderResult({ name, email, result, modules = [] }) {
+  const plan = FINDER_PLANS[result];
+  if (!plan) return { skipped: true };
+  const first = escapeHtml(String(name || "").split(" ")[0] || "there");
+  const useful = modules.filter((n) => FINDER_MODULES[n]).map((n) => ({ number: n, title: FINDER_MODULES[n] }));
+  const html = emailLayout({
+    preview: `Your best fit: the ${plan.name}.`,
+    eyebrow: "Your course match",
+    title: `The ${plan.name} fits you best`,
+    body: `
+      ${p(`Hi ${first}, thank you for answering our questions. Based on your answers, the course that fits you best is the <strong>${escapeHtml(plan.name)}</strong>.`)}
+      ${p(escapeHtml(plan.line))}
+      ${useful.length ? p("The modules that will help you most:") + moduleList(useful) : ""}
+      ${p("Intake 1 starts on 19 January 2027. If you would like to see how we teach first, take our free class.")}
+    `,
+    action: { href: appUrl("/join"), label: "Join Intake 1" },
+    secondary: `<p style="margin:0;">Not ready yet? <a href="${escapeHtml(appUrl("/free-class"))}" style="color:#a16207;font-weight:700;">Take the free class</a>, or message us on WhatsApp on 0903 948 3245 and we will help you choose.</p>`,
+    footerNote: `You are receiving this because you used the course finder on the ${BRAND_NAME} website.`,
+    signoff: "Yours in Events,",
+  });
+  return safeSend({ to: email, subject: `Your course match: the ${plan.name}`, html, kind: "finder_result" });
 }
 
 export async function webinarRegistered({ registration, details }) {

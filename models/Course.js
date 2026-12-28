@@ -44,6 +44,9 @@ const Course = sequelize.define(
     // Which of the 11 programme modules (1-11) this course is, for the hybrid
     // programmes. Null means the course is sold on its own only.
     programmeModule: { type: DataTypes.INTEGER, allowNull: true },
+    // The facilitator shown on the course page (a Faculty member). Null shows the
+    // general "School of Events Africa" card.
+    facultyId: { type: DataTypes.UUID, allowNull: true },
   },
   { tableName: "courses", timestamps: true },
 );

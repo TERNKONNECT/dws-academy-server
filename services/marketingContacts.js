@@ -1,6 +1,7 @@
 import { Op } from "sequelize";
 import User from "../models/User.js";
 import EmailLog from "../models/EmailLog.js";
+import Subscriber from "../models/Subscriber.js";
 
 /**
  * Copies learners into a Resend contact list (a "segment"), so the team can send
@@ -28,8 +29,15 @@ export async function syncMarketingContacts({ fetchImpl = globalThis.fetch, limi
     order: [["createdAt", "ASC"]],
   });
 
+  // Newsletter sign-ups and the course finder (Esther, 28 December 2026) join too,
+  // unless they already have an account.
+  const userEmails = new Set(users.map((u) => u.email));
+  const subscribers = (await Subscriber.findAll({ attributes: ["id", "email", "name"], order: [["createdAt", "ASC"]] }))
+    .filter((s) => !userEmails.has(s.email))
+    .map((s) => ({ id: `sub:${s.id}`, name: s.name || "", email: s.email, subscriber: true }));
+
   let added = 0;
-  for (const user of users) {
+  for (const user of [...users, ...subscribers]) {
     if (added >= limit) break;
     const logKey = `contact:${user.id}`;
     if (done.has(logKey)) continue;
@@ -48,7 +56,7 @@ export async function syncMarketingContacts({ fetchImpl = globalThis.fetch, limi
     if (res.ok || res.status === 409 || res.status === 422) {
       await EmailLog.findOrCreate({
         where: { key: logKey },
-        defaults: { key: logKey, kind: "marketing_contact", userId: user.id, to: user.email },
+        defaults: { key: logKey, kind: "marketing_contact", userId: user.subscriber ? null : user.id, to: user.email },
       });
       added += 1;
     } else if (res.status === 401 || res.status === 403) {

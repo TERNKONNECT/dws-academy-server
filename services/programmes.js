@@ -134,12 +134,51 @@ export function effectiveInstalments(programme, pe) {
   );
 }
 
+/** Modules ready to open, in order: everything except those still coming soon. */
+export function readyModules() {
+  return Array.from({ length: MODULE_COUNT }, (_, i) => i + 1).filter((n) => !COMING_SOON_MODULES.includes(n));
+}
+
+/** "By amount paid": the price of one module (₦500,000 ÷ 11 = ₦45,455). */
+export function modulePrice(programme) {
+  return programme.price / MODULE_COUNT;
+}
+
+/** The amount paid at which the k-th ready module opens (k from 1), in whole naira. */
+export function amountForPosition(programme, k) {
+  return Math.round(k * modulePrice(programme));
+}
+
+/** "By amount paid": the ready modules this amount covers, one per module price. */
+export function modulesByAmount(programme, amountPaid) {
+  const count = Math.floor((Number(amountPaid) + ROUNDING_ALLOWANCE) / modulePrice(programme));
+  return readyModules().slice(0, Math.max(0, count));
+}
+
+function storedModules(pe) {
+  const raw = Array.isArray(pe.modulesOpened) ? pe.modulesOpened : [];
+  return raw.map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= MODULE_COUNT);
+}
+
 export function unlockedModules(programme, pe) {
   if (pe.status === "paid" || isFullyPaid(programme, pe.amountPaid)) {
     return Array.from({ length: MODULE_COUNT }, (_, i) => i + 1);
   }
-  const blocks = programme.unlockSchedule.slice(0, pe.instalmentsPaid);
-  return [...new Set(blocks.flat())].sort((a, b) => a - b);
+  let open;
+  if (pe.unlockMode === "amount") {
+    // Sets the team opened by hand ("Open next set", "Open all modules") still count.
+    const granted = programme.unlockSchedule.slice(0, Number(pe.instalmentsGranted) || 0).flat();
+    open = [...modulesByAmount(programme, pe.amountPaid), ...granted];
+  } else {
+    open = programme.unlockSchedule.slice(0, pe.instalmentsPaid).flat();
+  }
+  return [...new Set([...open, ...storedModules(pe)])].sort((a, b) => a - b);
+}
+
+/** "By amount paid": the total at which this module opens, or null (coming soon / not in that mode). */
+export function amountForModule(programme, moduleNumber) {
+  const k = readyModules().indexOf(moduleNumber);
+  return k === -1 ? null : amountForPosition(programme, k + 1);
 }
 
 /** Which instalment (1-based) unlocks a module, for "unlocks with instalment 3". */
@@ -182,6 +221,12 @@ export function isOverdueForPause(pe, now = new Date()) {
  */
 export async function syncProgrammeAccess(pe, programme, { transaction, prune = false } = {}) {
   const modules = new Set(unlockedModules(programme, pe));
+  // Remember what is open, so a module never closes again (see modulesOpened).
+  const remembered = [...modules].sort((a, b) => a - b);
+  if (JSON.stringify(remembered) !== JSON.stringify(storedModules(pe))) {
+    pe.modulesOpened = remembered;
+    if (typeof pe.save === "function" && pe.id) await pe.save({ transaction });
+  }
   const courses = await Course.findAll({
     where: { programmeModule: { [Op.between]: [1, MODULE_COUNT] } },
     order: [["programmeModule", "ASC"], ["createdAt", "ASC"]],
@@ -551,6 +596,15 @@ export async function notifyAfterPayment({ user, programme, result, amount, acco
   });
 }
 
+/** "By amount paid": the next module to open and the total it opens at, or null. */
+export function nextModuleByAmount(programme, pe, open = new Set(unlockedModules(programme, pe))) {
+  if (pe.unlockMode !== "amount" || isFullyPaid(programme, pe.amountPaid)) return null;
+  const ready = readyModules();
+  const k = ready.findIndex((n) => !open.has(n));
+  if (k === -1) return null;
+  return { number: ready[k], atAmount: amountForPosition(programme, k + 1) };
+}
+
 /** Everything the learner dashboard and the emails show about one enrolment. */
 export async function programmeSummary(pe, programme) {
   const courses = await Course.findAll({
@@ -580,6 +634,8 @@ export async function programmeSummary(pe, programme) {
         comingSoon: COMING_SOON_MODULES.includes(number),
         unlocked: open.has(number),
         unlocksWithInstalment: instalmentForModule(programme, number),
+        // "By amount paid": the total paid at which this module opens.
+        opensAtAmount: pe.unlockMode === "amount" ? amountForModule(programme, number) : null,
         enrolled: Boolean(enrollment),
         completed: Boolean(enrollment?.isCompleted),
         paused: Boolean(enrollment?.accessPaused) && !enrollment?.isCompleted,
@@ -618,6 +674,11 @@ export async function programmeSummary(pe, programme) {
     instalmentsPaid: pe.instalmentsPaid,
     nextDueAt: pe.nextDueAt,
     nextAmountDue: nextAmountDue(programme, pe),
+    // Learners the team manages pay the team directly: no pay button, no due dates.
+    manualBilling: Boolean(pe.manualBilling),
+    unlockMode: pe.unlockMode === "amount" ? "amount" : "sets",
+    modulePrice: Math.round(modulePrice(programme)),
+    nextModule: nextModuleByAmount(programme, pe, open),
     pauseAfterDays: PAUSE_AFTER_DAYS,
     innerCircleUrl: INNER_CIRCLE_URL,
     schedule,
@@ -630,6 +691,12 @@ export async function programmeSummary(pe, programme) {
  * instalment ("next") or everything left ("balance").
  */
 export async function startDashboardPayment({ pe, programme, user, which }) {
+  if (pe.manualBilling) {
+    // Learners the team manages pay the team directly (Esther, 28 December 2026).
+    const err = new Error("Your payments are arranged with the SOEA team. Message us on WhatsApp on 0903 948 3245.");
+    err.status = 400;
+    throw err;
+  }
   const amount = which === "balance" ? balanceOf(programme, pe) : nextAmountDue(programme, pe);
   if (amount <= 0) {
     const err = new Error("Nothing left to pay");
@@ -680,6 +747,7 @@ export async function adminEnrolLearner({
   sendWelcome = true,
   instalmentsGranted = 0,
   manualBilling = false,
+  unlockMode = "sets",
   complimentary = false,
 }) {
   const programme = await Programme.findOne({ where: { slug: programmeSlug } });
@@ -711,7 +779,9 @@ export async function adminEnrolLearner({
       enrolledBy: adminId,
       notes: note,
       instalmentsGranted: Math.max(0, Math.min(programme.instalmentCount, Number(instalmentsGranted) || 0)),
-      manualBilling: Boolean(manualBilling),
+      // "By amount paid" is only for learners the team manages.
+      manualBilling: Boolean(manualBilling) || unlockMode === "amount",
+      unlockMode: unlockMode === "amount" ? "amount" : "sets",
     },
   });
   if (!peCreated && Number(pe.amountPaid) > 0) {
@@ -847,11 +917,15 @@ export async function handleInvoiceFailed(data) {
  * Team settings for one learner: how many instalments' worth of modules to open,
  * and whether the team manages their payments by hand (no reminders or pausing).
  */
-export async function updateAccessSettings(pe, programme, { instalmentsGranted, manualBilling }) {
+export async function updateAccessSettings(pe, programme, { instalmentsGranted, manualBilling, unlockMode }) {
   if (instalmentsGranted !== undefined) {
     pe.instalmentsGranted = Math.max(0, Math.min(programme.instalmentCount, Number(instalmentsGranted) || 0));
   }
   if (manualBilling !== undefined) pe.manualBilling = Boolean(manualBilling);
+  if (unlockMode === "amount" || unlockMode === "sets") pe.unlockMode = unlockMode;
+  // "By amount paid" needs the team to manage the payments; turning that off goes back to sets.
+  if (unlockMode === "amount") pe.manualBilling = true;
+  else if (manualBilling === false) pe.unlockMode = "sets";
   pe.instalmentsPaid = effectiveInstalments(programme, pe);
   pe.nextDueAt = computeNextDue(programme, pe);
   if (isFullyPaid(programme, pe.amountPaid)) pe.status = "paid";
@@ -928,6 +1002,8 @@ export async function editProgrammeEnrolment(pe, { programmeSlug, intake, phone,
     pe.status = !pe.manualBilling && isOverdueForPause(pe) ? "paused" : "active";
     if (pe.status === "active") pe.pausedAt = null;
   }
+  // A corrected total can close modules the wrong total had opened.
+  pe.modulesOpened = [];
   await pe.save();
   await syncProgrammeAccess(pe, programme, { prune: true });
   return { pe, programme };

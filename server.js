@@ -46,6 +46,8 @@ import transferRoutes from "./routes/transfers.js";
 import feedbackRoutes from "./routes/feedback.js";
 import partnerRoutes from "./routes/partners.js";
 import webinarRoutes from "./routes/webinar.js";
+import siteSettingsRoutes from "./routes/siteSettings.js";
+import finderRoutes from "./routes/finder.js";
 import couponRoutes from "./routes/coupons.js";
 import sponsorshipRoutes from "./routes/sponsorships.js";
 import programmeRoutes from "./routes/programmes.js";
@@ -196,6 +198,8 @@ app.use("/api/transfers", transferRoutes);
 app.use("/api/feedback", feedbackRoutes);
 app.use("/api/partners", partnerRoutes);
 app.use("/api/webinar", webinarRoutes);
+app.use("/api/settings", siteSettingsRoutes);
+app.use("/api/finder", finderRoutes);
 app.use("/api/coupons", couponRoutes);
 app.use("/api/sponsorships", sponsorshipRoutes);
 

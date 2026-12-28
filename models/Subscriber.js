@@ -14,6 +14,9 @@ const Subscriber = sequelize.define(
       allowNull: false,
       unique: true,
     },
+    name: { type: DataTypes.STRING, allowNull: false, defaultValue: "" },
+    // Where they signed up: "newsletter" or "finder" ("Which course is right for me?").
+    source: { type: DataTypes.STRING, allowNull: false, defaultValue: "newsletter" },
   },
   { tableName: "newsletter_subscribers", timestamps: true },
 );

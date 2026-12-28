@@ -17,6 +17,7 @@ import {
   deleteFile,
   getFileUrl,
 } from "../config/storage.js";
+import Faculty from "../models/Faculty.js";
 
 const router = express.Router();
 const requireCourseOwnership = courseOwnershipGate("id");
@@ -36,12 +37,33 @@ const WRITABLE_COURSE_FIELDS = [
   "introVideoCloudinaryId",
   "thumbnail",
   "thumbnailCloudinaryId",
+  "facultyId",
 ];
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The course's facilitator for the course page, or null (none chosen, or hidden). */
+async function facilitatorFor(course) {
+  if (!course.facultyId) return null;
+  const f = await Faculty.findByPk(course.facultyId);
+  if (!f || f.isActive === false) return null;
+  return {
+    id: f.id,
+    name: f.name,
+    jobTitle: f.jobTitle || "",
+    company: f.company || "",
+    bio: f.shortDescription || "",
+    avatar: f.avatar || "",
+  };
+}
 
 function pickCourseFields(body) {
   const out = {};
   for (const field of WRITABLE_COURSE_FIELDS) {
     if (body[field] !== undefined) out[field] = body[field];
+  }
+  if (out.facultyId !== undefined && !(typeof out.facultyId === "string" && UUID_RE.test(out.facultyId))) {
+    out.facultyId = null;
   }
   return out;
 }
@@ -165,6 +187,7 @@ router.get("/:id", optionalAuth, async (req, res, next) => {
     res.json({
       ...(await serializeCourse(course)),
       hasAccess: canAccessContent,
+      facilitator: await facilitatorFor(course),
       modules: modulesWithContent,
     });
   } catch (err) {

@@ -25,6 +25,8 @@ import "../models/WebinarRegistration.js";
 import "../models/Coupon.js";
 import "../models/SponsorOrder.js";
 import "../models/TrustedDevice.js";
+// Newsletter and course-finder sign-ups (name and source added 28 December 2026).
+import "../models/Subscriber.js";
 import { ensureProgrammes } from "../services/programmes.js";
 import { ensureModuleQuizzes } from "../services/quizBank.js";
 import { removeUnpaidFoundations } from "../services/foundationsCleanup.js";
