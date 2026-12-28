@@ -102,3 +102,25 @@ export function gradeQuiz(quiz, answers = {}, passPercentage = 80) {
     passed: percentage >= passPercentage,
   };
 }
+
+/**
+ * What a learner sees about each question after submitting. Every multiple-choice
+ * question says whether their answer was right. The correct option is shown only
+ * when they passed, so a failed attempt cannot be retaken by copying the key.
+ */
+export function quizReview(quiz, answers = {}, passed = false) {
+  const questions = (quiz.questions ?? []).map(normalizeQuestion);
+  return questions
+    .filter((question) => question.type !== "theory")
+    .map((question) => {
+      const raw = answers[question._id] ?? answers[question.id];
+      const selected = raw === undefined || raw === null || raw === "" ? null : Number(raw);
+      const row = {
+        questionId: question._id,
+        selected,
+        isCorrect: selected === question.correctIndex,
+      };
+      if (passed) row.correctAnswer = question.correctIndex;
+      return row;
+    });
+}
