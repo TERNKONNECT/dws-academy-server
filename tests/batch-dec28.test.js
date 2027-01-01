@@ -300,3 +300,19 @@ describe("Free class is never locked by the programme", () => {
     assert.equal(anon.status, 401);
   });
 });
+
+describe("Confirmed webinar details", () => {
+  it("fills only the empty details", async () => {
+    const { fillConfirmedWebinar, webinarDetails } = await import("../routes/webinar.js");
+    const { setSetting } = await import("../models/SiteSetting.js");
+    await setSetting("webinar.date", "");
+    await setSetting("webinar.host", "Someone Else");
+    const filled = await fillConfirmedWebinar();
+    assert.ok(filled.includes("date"));
+    const d = await webinarDetails();
+    assert.equal(d.date, "Wednesday, 6 January 2027");
+    assert.equal(d.time, "2:00 PM");
+    assert.equal(d.host, "Someone Else");
+    assert.deepEqual(await fillConfirmedWebinar(), []);
+  });
+});

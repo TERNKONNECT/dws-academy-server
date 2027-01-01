@@ -46,6 +46,14 @@ async function runSync() {
     } catch (err) {
       console.error("Could not add course links:", err?.message);
     }
+    // The confirmed webinar (6 January 2027), where the admin has not filled it in.
+    try {
+      const { fillConfirmedWebinar } = await import("../routes/webinar.js");
+      const filled = await fillConfirmedWebinar();
+      if (filled.length) console.log(`Webinar details filled in: ${filled.join(", ")}`);
+    } catch (err) {
+      console.error("Could not fill in the webinar details:", err?.message);
+    }
     // Free courses are never locked by a programme pause (28 December 2026).
     try {
       const reopened = await unlockFreeCourses();
