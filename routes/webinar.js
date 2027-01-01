@@ -17,6 +17,22 @@ const limiter = rateLimit({
   message: "Too many attempts. Please try again later.",
 });
 
+/**
+ * One-off on deploy (Esther, 1 January 2027): the confirmed webinar from the flyer.
+ * Fills only the details that are still empty, so anything typed in the admin stays.
+ */
+export const CONFIRMED_WEBINAR = { date: "Wednesday, 6 January 2027", time: "2:00 PM", host: "Debbie Falade" };
+export async function fillConfirmedWebinar() {
+  const filled = [];
+  for (const [f, value] of Object.entries(CONFIRMED_WEBINAR)) {
+    if (!(await getSetting(`webinar.${f}`, ""))) {
+      await setSetting(`webinar.${f}`, value);
+      filled.push(f);
+    }
+  }
+  return filled;
+}
+
 export async function webinarDetails() {
   const out = {};
   for (const f of FIELDS) out[f] = await getSetting(`webinar.${f}`, DEFAULTS[f]);
